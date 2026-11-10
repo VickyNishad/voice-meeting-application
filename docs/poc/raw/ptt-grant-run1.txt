@@ -1,0 +1,43 @@
+Server-enforced PTT experiment against ws://localhost:57880 (2026-11-07T21:44:42+05:30)
+
+== P1 no grant → no audio
+  [PASS] Initial permission is publish=false — client sees canPublish=false
+  [PASS] Publish without grant refused; Host receives 0 packets — publish err=publish not completed within 5s, pkts=0
+
+== P2 honest PTT cycle latency
+  grant API (UpdateParticipant)         n=30 min=0.8 p50=4.2 p95=6.7 max=7.6 ms
+  grant → client sees permission         n=30 min=0.0 p50=0.0 p95=1.7 max=2.1 ms
+  publish call (after permission)        n=30 min=0.7 p50=1.7 p95=3.0 max=4.4 ms
+  PRESS → first packet at Host           n=30 min=47.3 p50=50.6 p95=90.4 max=91.4 ms
+  revoke API                             n=30 min=2.2 p50=4.2 p95=6.2 max=6.7 ms
+  release → last packet at Host          n=30 min=180.7 p50=184.3 p95=186.2 max=186.7 ms
+  [PASS] Every cycle granted, published and heard — cycles=30 heard=30 failures=[]
+
+== P3 modified client ignores release
+  revoke → last packet at Host            n=10 min=182.2 p50=183.3 p95=186.0 max=186.0 ms
+  [PASS] Server revoke stops a client that ignores release — packets >1 s after revoke or after re-publish attempt=0
+  [PASS] Re-publish without grant refused — accepted=0/10
+
+== P4 rapid repeated PTT
+  [PASS] After the final release the server state is publish=false — client=false seen=true, server canPublish=false, API errors=0/80
+  [PASS] No audio possible after the final release — publish err=publish not completed within 3s, pkts=0
+
+== P5 20 simultaneous presses
+  grant API under concurrency             n=20 min=3.2 p50=28.8 p95=43.0 max=44.0 ms
+  PRESS → first packet at Host           n=20 min=54.6 p50=258.6 p95=265.9 max=265.9 ms
+  revoke API under concurrency            n=20 min=8.6 p50=30.2 p95=36.4 max=39.3 ms
+  [PASS] All simultaneous speakers heard by the Host — 20/20
+  [PASS] Nothing heard >1 s after simultaneous release — pkts=0
+
+== P6 reconnect and refreshed-token replay
+  refreshed token with canPublish=true received during grant: true (expires in 59m59s)
+  [FAIL] Replayed refreshed token cannot publish without an active grant — connected with replayed token; client canPublish=true; publish err=<nil>; pkts at Host=96
+  [PASS] Join-time reconciliation (revoke on participant_joined) stops a replayed grant — pkts >1 s after reconcile=0
+  [PASS] Rejoin with backend join token after disconnect mid-grant starts without publish — publish err=publish not completed within 5s, pkts=0
+
+== P7 replay vs. in-room lease guard (join token TTL 2m0s)
+  join token expires in 9m58s; refreshed token (canPublish=true) expires in 9m59s
+  packets reaching the recorder per replay: [0 0 0 0 0]; audible window n=0
+  [PASS] Replay of refreshed token yields no audio under the lease guard — packets=0 over 5 replays
+
+== Summary: 13 checks, 1 failed

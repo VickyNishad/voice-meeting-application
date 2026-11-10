@@ -1,0 +1,42 @@
+E6 recording failure cases against ws://localhost:57880 (2026-11-08T01:45:23+05:30)
+
+== E6.1 reconnect mid-PTT
+  [PASS] user-a DISCONNECTED lease=2.01s → COMPLETE  | own=98 foreign=0 unattributed=0 coverage=98% tail-excluded=12 recorder-gap=100ms (expected COMPLETE)
+  [PASS] user-a RELEASED lease=2s → COMPLETE  | own=98 foreign=0 unattributed=0 coverage=98% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 3 ok, 0 unreadable []
+
+== E6.2 network drop (client killed, lease expiry)
+  [PASS] user-b LEASE_EXPIRED lease=5.01s → PARTIAL audio stopped before the lease ended | own=98 foreign=0 unattributed=0 coverage=39% tail-excluded=11 recorder-gap=100ms (expected PARTIAL)
+  [PASS] client killed 2.01s after grant; lease expired 3s after kill
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 2 ok, 0 unreadable []
+
+== E6.3 Host mute during PTT (client keeps sending)
+  [PASS] user-a HOST_MUTED lease=2s → COMPLETE  | own=98 foreign=0 unattributed=0 coverage=98% tail-excluded=12 recorder-gap=100ms (expected COMPLETE)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 2 ok, 0 unreadable []
+
+== E6.4 global mute with two simultaneous speakers
+  [PASS] user-a GLOBAL_MUTED lease=2.01s → COMPLETE  | own=98 foreign=0 unattributed=0 coverage=98% tail-excluded=12 recorder-gap=100ms (expected COMPLETE)
+  [PASS] user-b GLOBAL_MUTED lease=2.01s → COMPLETE  | own=99 foreign=0 unattributed=0 coverage=99% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 3 ok, 0 unreadable []
+
+== E6.5 meeting ends during PTT
+  [PASS] user-c MEETING_ENDED lease=2s → COMPLETE  | own=98 foreign=0 unattributed=0 coverage=98% tail-excluded=3 recorder-gap=100ms (expected COMPLETE)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 2 ok, 0 unreadable []
+
+== E6.6 recorder crash and restart mid-PTT
+  [PASS] user-b RELEASED lease=5.24s → PARTIAL recorder unavailable for 1.74s | own=170 foreign=0 unattributed=0 coverage=65% tail-excluded=11 recorder-gap=1.74s (expected PARTIAL)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 4 ok, 0 unreadable []
+
+== E6.7 duplicate grant / duplicate stop
+  [PASS] user-a RELEASED lease=2s → COMPLETE  | own=98 foreign=0 unattributed=0 coverage=98% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] leases recorded=1 (want 1); user-a tracks captured=1 (want 1)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 2 ok, 0 unreadable []
+
+== Summary: 0 case(s) failed

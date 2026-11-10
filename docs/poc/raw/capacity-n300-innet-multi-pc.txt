@@ -1,0 +1,31 @@
+capacity: users=300 speakers=10 evil=10 window=30s single-pc=false
+  joined 50/300 (0s)
+  joined 100/300 (1s)
+  joined 150/300 (1s)
+  joined 200/300 (2s)
+  joined 250/300 (2s)
+  joined 300/300 (4s)
+  joins: 300 ok, 0 failed, total 3.711s
+window_start_unix     1794064744
+window_end_unix       1794064774
+
+== results
+users_joined          300/300 (failures 0)
+join_seconds          p50=0.20 p95=0.66 max=1.21 (total 3.7s, parallel=25)
+host_audio_delivery   0/300 users >=95% of expected packets; min=0.886 p5=0.887 median=0.887
+ptt_at_host           10/10 speakers >=95%; min=0.999 median=1.000 (publish errors 0)
+isolation_leak_pkts   0 (from 10 modified clients; must be 0)
+livekit_cpu_percent   avg=0 max=0 (100 = one core; 0 samples)
+livekit_mem_mib       max=0 (idle baseline 0)
+livekit_net_mbps      in=0.00 out=0.00
+generator_cpu_percent 357 (load generator shares this machine)
+docker stats unavailable: docker stats disabled
+== livekit prometheus (delta over window, per second)
+  livekit_packet_bytes{country="",direction="incoming",node_id="ND_hYKTEdqqYggV",node_type="SERVER",transmission="initial"}      78650.1/s
+  livekit_packet_bytes{country="",direction="outgoing",node_id="ND_hYKTEdqqYggV",node_type="SERVER",transmission="initial"}    1791605.3/s
+  livekit_packet_loss_percent_count{country="",direction="incoming",node_id="ND_hYKTEdqqYggV",node_type="SERVER",source="MICROPHONE",type="AUDIO"}          2.2/s
+  livekit_packet_loss_percent_count{country="",direction="outgoing",node_id="ND_hYKTEdqqYggV",node_type="SERVER",source="MICROPHONE",type="AUDIO"}         62.0/s
+  livekit_packet_out_of_order_percent_count{country="",direction="incoming",node_id="ND_hYKTEdqqYggV",node_type="SERVER",source="MICROPHONE",type="AUDIO"}          2.2/s
+  livekit_packet_out_of_order_percent_count{country="",direction="outgoing",node_id="ND_hYKTEdqqYggV",node_type="SERVER",source="MICROPHONE",type="AUDIO"}         62.0/s
+  livekit_packet_total{country="",direction="incoming",node_id="ND_hYKTEdqqYggV",node_type="SERVER",transmission="initial"}        549.9/s
+  livekit_packet_total{country="",direction="outgoing",node_id="ND_hYKTEdqqYggV",node_type="SERVER",transmission="initial"}      15437.2/s

@@ -1,0 +1,11 @@
+recorder joined both rooms
+rec_window_s          30.0
+rec_tracks            host=true user_tracks=48
+rec_host_pkt_per_s    50.0 (expected 50)
+rec_user_pkt_per_s    min=48.5 p50=48.7 max=49.0 (expected 50 each)
+rec_seq_gaps_total    0 (packets missing by RTP sequence, whole run)
+rec_max_interarrival  823 ms
+rec_cpu_percent       31.5 (of one core)
+rec_rss_max_mib       34.6
+rec_disk_write_kib_s  359.0 (Ogg files, 8822 KiB payload)
+rec_write_errors      0

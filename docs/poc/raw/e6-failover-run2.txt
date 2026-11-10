@@ -1,0 +1,54 @@
+E6 recording failure cases against ws://localhost:57880 (2026-11-08T08:21:05+05:30)
+
+== E6.1 reconnect mid-PTT
+  [PASS] user-a DISCONNECTED lease=2s → COMPLETE  | own=98 foreign=0 unattributed=0 dup-removed=0 missing-seq=0 coverage=98% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] user-a RELEASED lease=2s → COMPLETE  | own=98 foreign=0 unattributed=0 dup-removed=0 missing-seq=0 coverage=98% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 3 ok, 0 unreadable []
+
+== E6.2 network drop (client killed, lease expiry)
+  [PASS] user-b LEASE_EXPIRED lease=5.01s → PARTIAL audio stopped before the lease ended | own=98 foreign=0 unattributed=0 dup-removed=0 missing-seq=0 coverage=39% tail-excluded=11 recorder-gap=100ms (expected PARTIAL)
+  [PASS] client killed 2.01s after grant; lease expired 3s after kill
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 2 ok, 0 unreadable []
+
+== E6.3 Host mute during PTT (client keeps sending)
+  [PASS] user-a HOST_MUTED lease=2s → COMPLETE  | own=98 foreign=0 unattributed=0 dup-removed=0 missing-seq=0 coverage=98% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 2 ok, 0 unreadable []
+
+== E6.4 global mute with two simultaneous speakers
+  [PASS] user-a GLOBAL_MUTED lease=2.01s → COMPLETE  | own=99 foreign=0 unattributed=0 dup-removed=0 missing-seq=0 coverage=98% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] user-b GLOBAL_MUTED lease=2.01s → COMPLETE  | own=99 foreign=0 unattributed=0 dup-removed=0 missing-seq=0 coverage=98% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 3 ok, 0 unreadable []
+
+== E6.5 meeting ends during PTT
+  [PASS] user-c MEETING_ENDED lease=2.01s → COMPLETE  | own=98 foreign=0 unattributed=0 dup-removed=0 missing-seq=0 coverage=98% tail-excluded=2 recorder-gap=100ms (expected COMPLETE)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 2 ok, 0 unreadable []
+
+== E6.6 recorder crash and restart mid-PTT
+  [PASS] user-b RELEASED lease=5.27s → PARTIAL 92 packets missing (RTP sequence gaps) | own=170 foreign=0 unattributed=0 dup-removed=0 missing-seq=92 coverage=64% tail-excluded=11 recorder-gap=1.81s (expected PARTIAL)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 4 ok, 0 unreadable []
+
+== E6.7 duplicate grant / duplicate stop
+  [PASS] user-a RELEASED lease=2.01s → COMPLETE  | own=98 foreign=0 unattributed=0 dup-removed=0 missing-seq=0 coverage=98% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] leases recorded=1 (want 1); user-a tracks captured=1 (want 1)
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 2 ok, 0 unreadable []
+
+== E6.8 HOT standby: primary killed mid-press
+  [PASS] user-b RELEASED lease=3.51s → COMPLETE  | own=173 foreign=0 unattributed=0 dup-removed=73 missing-seq=0 coverage=99% tail-excluded=11 recorder-gap=100ms (expected COMPLETE)
+  [PASS] primary killed 1.51s after grant; recorder gen1 CPU 281ms, recorder gen2 CPU 203ms
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 4 ok, 0 unreadable []
+
+== E6.9 WARM standby: supervisor restarts on missing heartbeat
+  [PASS] user-b RELEASED lease=4.72s → PARTIAL 39 packets missing (RTP sequence gaps) | own=195 foreign=0 unattributed=0 dup-removed=0 missing-seq=39 coverage=83% tail-excluded=11 recorder-gap=810ms (expected PARTIAL)
+  [PASS] detection 430ms after kill; replacement joined 790ms after detection; recorder gen1 CPU 188ms, recorder gen2 CPU 250ms
+  [PASS] packets outside every lease (+400 ms tail): 0
+  [PASS] Ogg files readable: 4 ok, 0 unreadable []
+
+== Summary: 0 case(s) failed

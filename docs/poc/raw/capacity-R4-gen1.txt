@@ -1,0 +1,30 @@
+capacity: users=0 speakers=0 evil=0 window=30s single-pc=false
+  joins: 0 ok, 0 failed, total 0s
+window_start_unix     1794082247
+window_end_unix       1794082277
+
+== results
+users_joined          0/0 (failures 0)
+join_seconds          p50=NaN p95=NaN max=NaN (total 0.0s, parallel=25)
+host_audio_delivery   0/0 users >=95% of expected packets; min=NaN p5=NaN median=NaN
+ptt_at_host           0/0 speakers >=95%; min=NaN median=NaN (publish errors 0)
+isolation_leak_pkts   0 (from 0 modified clients; must be 0)
+livekit_cpu_percent   avg=0 max=0 (100 = one core; 0 samples)
+livekit_mem_mib       max=0 (idle baseline 0)
+livekit_net_mbps      in=0.00 out=0.00
+generator_cpu_percent 127 (load generator shares this machine)
+docker stats unavailable: docker stats disabled
+ptt_at_host_all       24/48 active speakers >=95%; min=0.927 median=0.947
+== livekit prometheus (delta over window, per second)
+  livekit_packet_bytes{country="",direction="incoming",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",transmission="initial"}     357431.2/s
+  livekit_packet_bytes{country="",direction="outgoing",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",transmission="initial"}    2601470.4/s
+  livekit_packet_loss_percent_count{country="",direction="incoming",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",source="MICROPHONE",type="AUDIO"}          9.8/s
+  livekit_packet_loss_percent_count{country="",direction="outgoing",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",source="MICROPHONE",type="AUDIO"}         79.5/s
+  livekit_packet_out_of_order_percent_count{country="",direction="incoming",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",source="MICROPHONE",type="AUDIO"}          9.8/s
+  livekit_packet_out_of_order_percent_count{country="",direction="outgoing",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",source="MICROPHONE",type="AUDIO"}         79.5/s
+  livekit_packet_total{country="",direction="incoming",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",transmission="initial"}       2450.3/s
+  livekit_packet_total{country="",direction="outgoing",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",transmission="initial"}      19831.1/s
+  livekit_psrpc_bytes_total{direction="rx",kind="stream",method="RelaySignal",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",role="client",service="Signal"}       1616.3/s
+  livekit_psrpc_bytes_total{direction="rx",kind="stream",method="RelaySignal",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",role="server",service="Signal"}          2.5/s
+  livekit_psrpc_bytes_total{direction="tx",kind="stream",method="RelaySignal",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",role="client",service="Signal"}          2.5/s
+  livekit_psrpc_bytes_total{direction="tx",kind="stream",method="RelaySignal",node_id="ND_MYdsHqX2JSqs",node_type="SERVER",role="server",service="Signal"}        776.3/s

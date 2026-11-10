@@ -1,0 +1,28 @@
+--- host generator
+window_start_unix     1794081899
+generator_cpu_percent 123 (load generator shares this machine)
+ptt_at_host_all       48/48 active speakers >=95%; min=0.970 median=0.975
+--- generator 2
+users_joined          75/75 (failures 0)
+host_audio_delivery   75/75 users >=95% of expected packets; min=0.999 p5=0.999 median=0.999
+isolation_leak_pkts   0 (from 2 modified clients; must be 0)
+generator_cpu_percent 171 (load generator shares this machine)
+--- generator 3
+users_joined          75/75 (failures 0)
+host_audio_delivery   75/75 users >=95% of expected packets; min=0.999 p5=0.999 median=0.999
+isolation_leak_pkts   0 (from 2 modified clients; must be 0)
+generator_cpu_percent 172 (load generator shares this machine)
+--- generator 4
+users_joined          75/75 (failures 0)
+host_audio_delivery   75/75 users >=95% of expected packets; min=0.999 p5=0.999 median=0.999
+isolation_leak_pkts   0 (from 2 modified clients; must be 0)
+generator_cpu_percent 172 (load generator shares this machine)
+--- generator 5
+users_joined          75/75 (failures 0)
+host_audio_delivery   75/75 users >=95% of expected packets; min=0.999 p5=0.999 median=1.001
+isolation_leak_pkts   0 (from 2 modified clients; must be 0)
+generator_cpu_percent 174 (load generator shares this machine)
+--- SFU
+  livekit_packet_total{country="",direction="incoming",node_id="ND_L7NC6og36WFk",node_type="SERVER",transmission="initial"}       2445.9/s
+  livekit_packet_total{country="",direction="outgoing",node_id="ND_L7NC6og36WFk",node_type="SERVER",transmission="initial"}      19823.0/s
+voicemeeting-livekit-bench-1: cpu avg=146% max=157% (100%=1 core, 15 samples) mem max=869 MiB net in=4.94 Mbps out=29.79 Mbps

@@ -1,0 +1,40 @@
+E2E server-enforced PTT (real LiveKit, real HTTP, DB=ep-bold-violet-b3wvui7i.c-4.ap-southeast-1.aws.neon.tech) 2026-11-08T09:06:01+05:30
+join API                                n=1 min=1435 p50=1435 p95=1435 max=1435 ms
+PTT start API (HTTP + DB + grant)       n=15 min=437 p50=549 p95=901 max=1140 ms
+PRESS → first audio at Host             n=15 min=489 p50=644 p95=990 max=1167 ms
+PTT stop API                            n=15 min=528 p50=631 p95=1134 max=1439 ms
+release → last packet at Host           n=15 min=204 p50=205 p95=232 max=928 ms
+Host mute API                           n=1 min=3262 p50=3262 p95=3262 max=3262 ms
+mute request → last packet at Host      n=1 min=1233 p50=1233 p95=1233 max=1233 ms
+replayed refreshed token: packets reaching Host = 0 (-1 = no refreshed token captured)
+
+E2E server-enforced PTT (real LiveKit, real HTTP, DB=ep-bold-violet-b3wvui7i.c-4.ap-southeast-1.aws.neon.tech) 2026-11-08T09:07:45+05:30
+join API                                n=1 min=1266 p50=1266 p95=1266 max=1266 ms
+PTT start API (HTTP + DB + grant)       n=15 min=416 p50=480 p95=721 max=915 ms
+PRESS → first audio at Host             n=15 min=508 p50=580 p95=812 max=950 ms
+PTT stop API                            n=15 min=494 p50=537 p95=950 max=978 ms
+release → last packet at Host           n=15 min=203 p50=205 p95=209 max=874 ms
+Host mute API                           n=1 min=2063 p50=2063 p95=2063 max=2063 ms
+mute request → last packet at Host      n=1 min=863 p50=863 p95=863 max=863 ms
+replayed refreshed token: packets reaching Host = 0 (-1 = no refreshed token captured)
+
+E2E server-enforced PTT (real LiveKit, real HTTP, DB=ep-bold-violet-b3wvui7i.c-4.ap-southeast-1.aws.neon.tech) 2026-11-08T09:20:04+05:30
+join API                                n=1 min=1194 p50=1194 p95=1194 max=1194 ms
+PTT start API (HTTP + DB + grant)       n=15 min=449 p50=520 p95=873 max=956 ms
+PRESS → first audio at Host             n=15 min=539 p50=610 p95=982 max=986 ms
+PTT stop API                            n=15 min=534 p50=617 p95=996 max=1194 ms
+release → last packet at Host           n=15 min=203 p50=204 p95=206 max=894 ms
+Host mute API                           n=1 min=1919 p50=1919 p95=1919 max=1919 ms
+mute request → last packet at Host      n=1 min=748 p50=748 p95=748 max=748 ms
+replayed refreshed token: packets reaching Host = 0 (-1 = no refreshed token captured)
+
+E2E server-enforced PTT (real LiveKit, real HTTP, DB=ep-bold-violet-b3wvui7i.c-4.ap-southeast-1.aws.neon.tech) 2026-11-08T09:21:41+05:30
+join API                                n=1 min=1426 p50=1426 p95=1426 max=1426 ms
+PTT start API (HTTP + DB + grant)       n=15 min=431 p50=534 p95=906 max=965 ms
+PRESS → first audio at Host             n=15 min=521 p50=626 p95=988 max=996 ms
+PTT stop API                            n=15 min=518 p50=577 p95=1053 max=1174 ms
+release → last packet at Host           n=15 min=203 p50=205 p95=207 max=928 ms
+Host mute API                           n=1 min=2127 p50=2127 p95=2127 max=2127 ms
+mute request → last packet at Host      n=1 min=786 p50=786 p95=786 max=786 ms
+replayed refreshed token: packets reaching Host = 0 (-1 = no refreshed token captured)
+

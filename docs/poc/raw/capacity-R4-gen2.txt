@@ -1,0 +1,17 @@
+capacity: users=75 speakers=12 evil=2 window=30s single-pc=false
+  joined 50/75 (2s)
+  joins: 75 ok, 0 failed, total 3.63s
+window_start_unix     1794082246
+window_end_unix       1794082276
+
+== results
+users_joined          75/75 (failures 0)
+join_seconds          p50=0.74 p95=1.63 max=1.97 (total 3.6s, parallel=25)
+host_audio_delivery   75/75 users >=95% of expected packets; min=1.000 p5=1.000 median=1.000
+ptt_at_host           0/12 speakers >=95%; min=NaN median=NaN (publish errors 0)
+isolation_leak_pkts   0 (from 2 modified clients; must be 0)
+livekit_cpu_percent   avg=0 max=0 (100 = one core; 0 samples)
+livekit_mem_mib       max=0 (idle baseline 0)
+livekit_net_mbps      in=0.00 out=0.00
+generator_cpu_percent 170 (load generator shares this machine)
+docker stats unavailable: docker stats disabled

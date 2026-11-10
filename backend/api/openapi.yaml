@@ -1,0 +1,2241 @@
+openapi: 3.1.0
+info:
+  title: VoiceMeetingPlatform API
+  version: 0.2.0
+  description: |
+    REST API for the VoiceMeetingPlatform backend. Contract status: **Phase 2 design** —
+    endpoints are implemented incrementally from Phase 3. Until implemented, an endpoint
+    is not served (the router returns 404); no endpoint ever returns a fake success.
+
+    ## Conventions
+    * Every response uses the envelope `SuccessEnvelope` / `ErrorEnvelope`.
+    * Clients branch on `error.code` (see `ErrorCode`), never on `message`.
+    * `x-roles` lists the roles allowed to call an operation. Tenant scoping is applied in
+      addition to roles: a regular Admin only ever sees resources it owns; a User only sees
+      its own resources and its owning Admin's meetings. Super Admin is platform-wide but is
+      **not** exempt from business rules (e.g. the retention gate).
+    * IDs in paths are UUIDs, except `publicUserId` values which are display identifiers.
+    * Timestamps are RFC 3339 UTC.
+    * Storage paths, LiveKit API secrets and internal error details are never returned.
+servers:
+  - url: "{baseUrl}/api/v1"
+    variables:
+      baseUrl:
+        default: http://localhost:58080
+        description: Deployment base URL (PUBLIC_BASE_URL). No production domain is assumed.
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: health
+  - name: auth-admin
+  - name: auth-user
+  - name: access-links
+  - name: profile
+  - name: admins
+  - name: users
+  - name: retention
+  - name: meetings
+  - name: participants
+  - name: ptt
+  - name: recordings
+  - name: notifications
+  - name: devices
+  - name: audit
+  - name: dashboard
+  - name: webhooks
+
+paths:
+  # ---------------------------------------------------------------- health
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Readiness of backend dependencies
+      security: []
+      x-roles: [PUBLIC]
+      responses:
+        "200":
+          description: All dependencies are reachable
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data: { $ref: "#/components/schemas/HealthStatus" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  # ---------------------------------------------------------------- admin auth
+  /auth/admin/login:
+    post:
+      tags: [auth-admin]
+      operationId: adminLogin
+      summary: Admin login (User ID + password) and Super Admin login (username + password)
+      security: []
+      x-roles: [PUBLIC]
+      description: >
+        Send exactly one identifier. Regular Admins sign in only with their system-generated
+        User ID (`userId`, e.g. ADM100001) and password; the Super Admin signs in only with its
+        username. A regular Admin's username, an email address or a mobile number is never
+        accepted. Rate limited per IP and per identifier. Failures are audited and never reveal
+        whether the account exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              additionalProperties: false
+              properties:
+                userId: { type: string, pattern: "^[Aa][Dd][Mm]-?[0-9]{6,}$", description: "Regular Admins: ADM100001 (the pre-2026-11-10 form ADM-100001 is still accepted)" }
+                username: { type: string, minLength: 3, maxLength: 64, description: "Super Admin only" }
+                password: { type: string, minLength: 1, maxLength: 256, format: password }
+              oneOf:
+                - required: [userId]
+                - required: [username]
+      responses:
+        "200": { $ref: "#/components/responses/AdminSession" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/admin/refresh:
+    post:
+      tags: [auth-admin]
+      operationId: adminRefresh
+      summary: Rotate the refresh token and issue a new access token
+      security: []
+      x-roles: [PUBLIC]
+      description: |
+        Dashboard sessions: the refresh token is ONLY an HttpOnly, Secure, SameSite=Strict cookie
+        `vm_admin_refresh` (path `/api/v1/auth/admin`), set by login, invitation acceptance,
+        password change and refresh; it never appears in a response body and is cleared by logout.
+        No request body. CSRF protection: the request must carry `X-CSRF-Protection: 1` and an
+        `Origin` from the allowed dashboard origins (`403 FORBIDDEN` otherwise). The cookie is
+        rotated on every refresh; reusing a rotated cookie revokes the whole session family and
+        clears the cookie.
+      parameters:
+        - { name: X-CSRF-Protection, in: header, required: true, schema: { type: string, enum: ["1"] } }
+        - { name: vm_admin_refresh, in: cookie, required: true, schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/AdminSession" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /auth/admin/logout:
+    post:
+      tags: [auth-admin]
+      operationId: adminLogout
+      summary: Revoke the current session (identified by the access token)
+      x-roles: [SUPER_ADMIN, ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /auth/admin/change-password:
+    post:
+      tags: [auth-admin]
+      operationId: adminChangePassword
+      summary: Change own password (mandatory after a temporary password)
+      x-roles: [SUPER_ADMIN, ADMIN]
+      description: Revokes all other sessions of the account.
+      requestBody: { $ref: "#/components/requestBodies/ChangePassword" }
+      responses:
+        "200": { $ref: "#/components/responses/AdminSession" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /auth/admin/invitations/accept:
+    post:
+      tags: [auth-admin]
+      operationId: acceptAdminInvitation
+      summary: Accept an invitation and create the account password
+      security: []
+      x-roles: [PUBLIC]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, newPassword]
+              properties:
+                token: { type: string, minLength: 32, maxLength: 128 }
+                newPassword: { $ref: "#/components/schemas/NewPassword" }
+      responses:
+        "200": { $ref: "#/components/responses/AdminSession" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /auth/admin/password-reset/request:
+    post:
+      tags: [auth-admin]
+      operationId: requestAdminPasswordReset
+      summary: Request an email password-reset link (Super Admin only)
+      security: []
+      x-roles: [PUBLIC]
+      description: >
+        Only the Super Admin can recover a password by email. Regular Admins have no email; the
+        Super Admin resets their password (POST /admins/{adminId}/reset-password). Always returns
+        202 regardless of whether an account matches (no account enumeration).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        "202": { $ref: "#/components/responses/Empty" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/admin/password-reset/confirm:
+    post:
+      tags: [auth-admin]
+      operationId: confirmAdminPasswordReset
+      summary: Complete a password reset with a single-use, expiring token
+      security: []
+      x-roles: [PUBLIC]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, newPassword]
+              properties:
+                token: { type: string, minLength: 32, maxLength: 128 }
+                newPassword: { $ref: "#/components/schemas/NewPassword" }
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- user auth
+  /auth/user/login:
+    post:
+      tags: [auth-user]
+      operationId: userLogin
+      summary: User login with User ID and password
+      security: []
+      x-roles: [PUBLIC]
+      description: |
+        Users sign in with their User ID and password only (decision 2026-11-08). Mobile-number
+        login was removed: `method: MOBILE` and the fields `mobileNumber` / `linkCode` are
+        rejected with 422 VALIDATION_FAILED. There is no public registration and no self-service
+        password recovery; the owning Admin creates Users and resets passwords.
+
+        The access link is not a credential (ADR-0001 §1). Deactivated or deleted Users are
+        rejected with the same generic error as wrong credentials.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserIdLogin"
+      responses:
+        "200": { $ref: "#/components/responses/UserSession" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /auth/user/refresh:
+    post:
+      tags: [auth-user]
+      operationId: userRefresh
+      summary: Rotate the refresh token
+      security: []
+      x-roles: [PUBLIC]
+      requestBody: { $ref: "#/components/requestBodies/Refresh" }
+      responses:
+        "200": { $ref: "#/components/responses/UserSession" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /auth/user/logout:
+    post:
+      tags: [auth-user]
+      operationId: userLogout
+      summary: Revoke the current session (identified by the access token)
+      x-roles: [USER]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+
+  /auth/user/change-password:
+    post:
+      tags: [auth-user]
+      operationId: userChangePassword
+      summary: Change password (mandatory after a temporary password)
+      x-roles: [USER]
+      requestBody: { $ref: "#/components/requestBodies/ChangePassword" }
+      responses:
+        "200": { $ref: "#/components/responses/UserSession" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- access links
+  /links/{linkCode}:
+    get:
+      tags: [access-links]
+      operationId: resolveAccessLink
+      summary: Check that a permanent access link is valid (entry point only)
+      security: []
+      x-roles: [PUBLIC]
+      description: |
+        Returns no personal data. The client stores the link code as device context to enable
+        mobile-number login. Validity does not grant access: login is always required, and
+        deactivated Users are rejected at login and at join.
+      parameters:
+        - name: linkCode
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{22,64}$" }
+      responses:
+        "200":
+          description: Link is valid
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        type: object
+                        required: [loginMethods]
+                        properties:
+                          loginMethods:
+                            type: array
+                            items: { type: string, enum: [USER_ID] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  # ---------------------------------------------------------------- profile
+  /me:
+    get:
+      tags: [profile]
+      operationId: getMe
+      summary: Current principal's read-only profile
+      x-roles: [SUPER_ADMIN, ADMIN, USER]
+      responses:
+        "200":
+          description: Profile of the authenticated Admin or User
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        oneOf:
+                          - $ref: "#/components/schemas/Admin"
+                          - $ref: "#/components/schemas/User"
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+  /me/profile:
+    patch:
+      tags: [profile]
+      operationId: updateOwnAdminProfile
+      summary: Update own Admin profile (display name, mobile, organization) — ADR-0004
+      x-roles: [SUPER_ADMIN, ADMIN]
+      description: |
+        Self-service only. `displayName` is mandatory and cannot be null. `mobileNumber` and
+        `organizationName` are optional: `null` or `""` removes them. Email changes use
+        `POST /me/email-change` (verification required). Username, role and status are not
+        editable here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                displayName: { type: string, minLength: 1, maxLength: 100 }
+                mobileNumber:
+                  oneOf:
+                    - $ref: "#/components/schemas/MobileNumber"
+                    - type: "null"
+                organizationName: { type: [string, "null"], maxLength: 200 }
+      responses:
+        "200": { $ref: "#/components/responses/AdminCreated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /me/email-change:
+    post:
+      tags: [profile]
+      operationId: requestAdminEmailChange
+      summary: Request a verified email change for the own account (Super Admin only)
+      x-roles: [SUPER_ADMIN]
+      description: |
+        Requires the current password. Sends a single-use, expiring link to the **new** address
+        and a notice to the current address. The email changes only after confirmation via
+        `POST /auth/admin/email-change/confirm`. A new request cancels any earlier pending one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newEmail, currentPassword]
+              additionalProperties: false
+              properties:
+                newEmail: { type: string, format: email, maxLength: 254 }
+                currentPassword: { type: string, format: password }
+      responses:
+        "202":
+          description: Verification email sent
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        type: object
+                        required: [pendingEmail, expiresAt]
+                        properties:
+                          pendingEmail: { type: string, format: email }
+                          expiresAt: { type: string, format: date-time }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /auth/admin/email-change/confirm:
+    post:
+      tags: [auth-admin]
+      operationId: confirmAdminEmailChange
+      summary: Confirm a pending email change with the single-use token from the verification email
+      security: []
+      x-roles: [PUBLIC]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, minLength: 32, maxLength: 128 }
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The address was registered by another account before confirmation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
+  # ---------------------------------------------------------------- admins (Super Admin)
+  /admins:
+    get:
+      tags: [admins]
+      operationId: listAdmins
+      summary: List Admin accounts
+      x-roles: [SUPER_ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/AdminStatus" }
+      responses:
+        "200":
+          description: Page of Admins
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/PageMeta"
+                          - properties:
+                              items: { type: array, items: { $ref: "#/components/schemas/Admin" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [admins]
+      operationId: createAdmin
+      summary: Create an Admin with a temporary password
+      x-roles: [SUPER_ADMIN]
+      description: >
+        The system generates the Admin's unique User ID (`userId`, ADM…), returned in the
+        response; the Admin signs in with it and the temporary password and must change the
+        password on first login. Admins have no username to choose and no email.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [displayName, temporaryPassword]
+              additionalProperties: false
+              properties:
+                displayName: { type: string, minLength: 1, maxLength: 100 }
+                temporaryPassword: { $ref: "#/components/schemas/NewPassword" }
+      responses:
+        "201": { $ref: "#/components/responses/AdminCreated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /admins/{adminId}:
+    parameters: [{ $ref: "#/components/parameters/AdminId" }]
+    get:
+      tags: [admins]
+      operationId: getAdmin
+      x-roles: [SUPER_ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/AdminCreated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admins/{adminId}/deactivate:
+    parameters: [{ $ref: "#/components/parameters/AdminId" }]
+    post:
+      tags: [admins]
+      operationId: deactivateAdmin
+      summary: Deactivate an Admin (revokes sessions; data preserved)
+      x-roles: [SUPER_ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/AdminCreated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /admins/{adminId}/activate:
+    parameters: [{ $ref: "#/components/parameters/AdminId" }]
+    post:
+      tags: [admins]
+      operationId: activateAdmin
+      x-roles: [SUPER_ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/AdminCreated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /admins/{adminId}/reset-password:
+    parameters: [{ $ref: "#/components/parameters/AdminId" }]
+    post:
+      tags: [admins]
+      operationId: resetAdminPassword
+      summary: Super Admin-initiated reset; returns a one-time temporary password
+      x-roles: [SUPER_ADMIN]
+      description: Revokes the Admin's sessions. The temporary password is shown once and never stored in plaintext.
+      responses:
+        "200": { $ref: "#/components/responses/TemporaryCredential" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admins/{adminId}/retention-policy:
+    parameters: [{ $ref: "#/components/parameters/AdminId" }]
+    get:
+      tags: [retention]
+      operationId: getAdminRetentionPolicy
+      summary: View any Admin's retention policy state (Super Admin oversight)
+      x-roles: [SUPER_ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/RetentionPolicyState" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [retention]
+      operationId: setAdminRetentionPolicy
+      summary: Super Admin changes an Admin's retention policy (ADR-0002 §1)
+      x-roles: [SUPER_ADMIN]
+      description: |
+        A reason is mandatory. The change is audited (old value, new value, reason, actor,
+        timestamp) and the affected Admin is notified in-app and by email. Same versioning rules
+        as `PUT /retention-policy`: applies only to meetings started afterwards; existing
+        recordings keep their expiry. Does not exempt anyone from the retention gate.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [retentionDays, reason]
+              properties:
+                retentionDays: { type: integer, minimum: 1, maximum: 1000000 }
+                reason: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        "200": { $ref: "#/components/responses/RetentionPolicyState" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- users
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: List Users (own Users for Admin; all or filtered for Super Admin)
+      x-roles: [SUPER_ADMIN, ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: status
+          in: query
+          description: Defaults to ACTIVE and DEACTIVATED. DELETED may only be requested by Super Admin.
+          schema: { type: string, enum: [ACTIVE, DEACTIVATED, DELETED] }
+        - name: q
+          in: query
+          description: Search by User ID, mobile number or display name.
+          schema: { type: string, maxLength: 100 }
+        - name: adminId
+          in: query
+          description: Super Admin only. Ignored-with-403 if supplied by a regular Admin for another tenant.
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Page of Users
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/PageMeta"
+                          - properties:
+                              items: { type: array, items: { $ref: "#/components/schemas/User" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [users]
+      operationId: createUser
+      summary: Create a User (owning Admin only)
+      x-roles: [ADMIN]
+      description: User ID is generated (USR100001…). The account is ACTIVE immediately and the permanent access link is created. The User must change the temporary password on first login.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mobileNumber, displayName, temporaryPassword]
+              properties:
+                mobileNumber: { $ref: "#/components/schemas/MobileNumber" }
+                displayName: { type: string, minLength: 1, maxLength: 100 }
+                email: { type: [string, "null"], format: email, maxLength: 254, description: Optional. }
+                temporaryPassword: { $ref: "#/components/schemas/NewPassword" }
+      responses:
+        "201":
+          description: User created, with its permanent access link
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/User"
+                          - properties:
+                              accessLink: { type: string, format: uri }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422":
+          description: Validation failed — including a mobile number that is not an Indian mobile number, or one already used by another of this Admin's Users
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
+  /users/{userId}:
+    parameters: [{ $ref: "#/components/parameters/UserId" }]
+    get:
+      tags: [users]
+      operationId: getUser
+      x-roles: [SUPER_ADMIN, ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/UserResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [users]
+      operationId: updateUser
+      summary: Update a User's profile (owning Admin only — ADR-0002 §3)
+      x-roles: [ADMIN]
+      description: "Partial update. `displayName` and `mobileNumber` are mandatory fields and cannot be null. `email: null` or `\"\"` removes the optional email."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                mobileNumber: { $ref: "#/components/schemas/MobileNumber" }
+                displayName: { type: string, minLength: 1, maxLength: 100 }
+                email: { type: [string, "null"], maxLength: 254 }
+      responses:
+        "200": { $ref: "#/components/responses/UserResult" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [users]
+      operationId: permanentlyDeleteUser
+      summary: Permanently delete (anonymise) a User — Super Admin only
+      x-roles: [SUPER_ADMIN]
+      description: |
+        Audited anonymisation (ADR-0002 §4), in one transaction:
+        * display name → `Deleted User`; mobile number, email and password removed;
+        * all sessions revoked; permanent access link revoked; push devices and in-app
+          notifications removed;
+        * the User's **individual PTT recordings are deleted** (rows marked DELETED, audio objects
+          removed; failed object deletions are retried and reported in `storageObjectsPendingRetry`);
+        * the User ID is retained and never reused.
+
+        **Complete meeting recordings are not modified**: they contain other participants' voices
+        and require a separate compliance-aware decision. Removing database PII does **not**
+        anonymise any audio.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmPublicUserId, reason]
+              properties:
+                confirmPublicUserId: { type: string, description: Must equal the User's publicUserId. }
+                reason: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        "200":
+          description: User anonymised
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        type: object
+                        required: [pttRecordingsDeleted, storageObjectsPendingRetry]
+                        properties:
+                          pttRecordingsDeleted: { type: integer, minimum: 0 }
+                          storageObjectsPendingRetry: { type: integer, minimum: 0 }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /users/{userId}/deactivate:
+    parameters: [{ $ref: "#/components/parameters/UserId" }]
+    post:
+      tags: [users]
+      operationId: deactivateUser
+      summary: Deactivate a User (blocks login, joining and the access link; data preserved)
+      x-roles: [SUPER_ADMIN, ADMIN]
+      description: Revokes sessions and disconnects the User from any live meeting.
+      responses:
+        "200": { $ref: "#/components/responses/UserResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /users/{userId}/reactivate:
+    parameters: [{ $ref: "#/components/parameters/UserId" }]
+    post:
+      tags: [users]
+      operationId: reactivateUser
+      summary: Reactivate a User (same User ID, password and access link)
+      x-roles: [SUPER_ADMIN, ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/UserResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /users/{userId}/reset-password:
+    parameters: [{ $ref: "#/components/parameters/UserId" }]
+    post:
+      tags: [users]
+      operationId: resetUserPassword
+      summary: Admin-initiated reset; returns a one-time temporary password
+      x-roles: [SUPER_ADMIN, ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/TemporaryCredential" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{userId}/access-link:
+    parameters: [{ $ref: "#/components/parameters/UserId" }]
+    get:
+      tags: [access-links]
+      operationId: getUserAccessLink
+      summary: Get the User's permanent access link
+      x-roles: [SUPER_ADMIN, ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/AccessLinkResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [access-links]
+      operationId: ensureUserAccessLink
+      summary: Generate the permanent access link if it does not exist (idempotent)
+      x-roles: [ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/AccessLinkResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /users/{userId}/recordings:
+    parameters: [{ $ref: "#/components/parameters/UserId" }]
+    get:
+      tags: [recordings]
+      operationId: listUserRecordings
+      summary: A User's individual PTT recordings (Admin view)
+      x-roles: [SUPER_ADMIN, ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+      responses:
+        "200": { $ref: "#/components/responses/RecordingPage" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- retention
+  /retention-policy:
+    get:
+      tags: [retention]
+      operationId: getRetentionPolicy
+      summary: The calling Admin's retention policy state
+      x-roles: [ADMIN]
+      description: "`configured=false` means meetings cannot be started until a policy is saved."
+      responses:
+        "200": { $ref: "#/components/responses/RetentionPolicyState" }
+    put:
+      tags: [retention]
+      operationId: setRetentionPolicy
+      summary: Configure or change the calling Admin's retention policy
+      x-roles: [ADMIN]
+      description: |
+        Validated against the technical range and any configured legal limits before it becomes
+        active. Creates a new immutable policy version and supersedes the previous one in a
+        single transaction. **Does not change the expiry of existing recordings**, nor of
+        recordings later produced by a meeting that started under the previous version.
+        Saving the same value is a no-op (no new version). Super Admins use
+        `PUT /admins/{adminId}/retention-policy`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [retentionDays]
+              properties:
+                retentionDays: { type: integer, minimum: 1, maximum: 1000000 }
+                reason: { type: string, minLength: 3, maxLength: 500, description: Optional for the owning Admin. }
+      responses:
+        "200": { $ref: "#/components/responses/RetentionPolicyState" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- meetings
+  /meetings:
+    get:
+      tags: [meetings]
+      operationId: listMeetings
+      summary: Meeting history (tenant-scoped; Super Admin may filter by adminId)
+      x-roles: [SUPER_ADMIN, ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - name: adminId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Page of meetings
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/PageMeta"
+                          - properties:
+                              items: { type: array, items: { $ref: "#/components/schemas/Meeting" } }
+    post:
+      tags: [meetings]
+      operationId: startMeeting
+      summary: Start an instant meeting
+      x-roles: [ADMIN]
+      description: |
+        Preconditions, checked atomically in one transaction (ADR-0001 §7):
+        1. Caller is an ACTIVE Admin (Super Admin cannot start meetings on any Admin's behalf).
+        2. An ACTIVE retention policy exists → otherwise `409 RETENTION_POLICY_REQUIRED`.
+        3. The policy satisfies the current retention limits → otherwise `409 RETENTION_POLICY_INVALID`.
+        4. No other LIVE/ENDING meeting for this Admin → otherwise `409 MEETING_ALREADY_ACTIVE`.
+
+        On success the meeting is LIVE and both LiveKit rooms (LISTEN and TALK, ADR-0003) are
+        created inside the same transaction (if LiveKit is unavailable: `503 SERVICE_UNAVAILABLE`,
+        no meeting is created). The meeting stores the policy version in force; all its
+        recordings expire according to that version.
+        **Not yet implemented (later phases):** complete recording start (Phase 7) and push
+        notifications to eligible Users.
+      responses:
+        "201": { $ref: "#/components/responses/MeetingResult" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: Retention policy missing/invalid, or a meeting is already active
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+              examples:
+                retentionRequired:
+                  value:
+                    success: false
+                    message: Configure a recording retention policy before starting a meeting
+                    error: { code: RETENTION_POLICY_REQUIRED, details: [] }
+                    requestId: 6f1c0d2e9a7b4c11a3e5f0d9c8b7a6e5
+
+  /meetings/current:
+    get:
+      tags: [meetings]
+      operationId: getCurrentMeeting
+      summary: The LIVE meeting relevant to the caller, if any
+      x-roles: [ADMIN, USER]
+      description: Admin — own active meeting. User — the owning Admin's LIVE meeting, including the configurable recording-consent notice to show before joining.
+      responses:
+        "200":
+          description: Current meeting (data.meeting is null when none)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        type: object
+                        required: [meeting]
+                        properties:
+                          meeting:
+                            oneOf:
+                              - $ref: "#/components/schemas/Meeting"
+                              - type: "null"
+                          recordingConsentNotice:
+                            type: string
+                            description: Configurable placeholder until approved legal wording is supplied.
+                          mutedByHost:
+                            type: boolean
+                            description: |
+                              Users only. Whether the Host has individually muted the caller in this meeting.
+                              Informational — `ptt/start` still enforces the mute.
+
+  /meetings/events/ticket:
+    post:
+      tags: [meetings]
+      operationId: issueMeetingEventsTicket
+      summary: Single-use ticket for the meeting event stream
+      x-roles: [USER]
+      description: |
+        Returns a random 256-bit ticket for `GET /meetings/events`, valid once and for about
+        60 seconds, bound to the caller's session, User and owning Admin. The ticket is a
+        credential: never log or persist it. Request a new ticket for every (re)connect.
+      responses:
+        "200":
+          description: Ticket issued
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data: { $ref: "#/components/schemas/MeetingEventsTicket" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /meetings/events:
+    get:
+      tags: [meetings]
+      operationId: streamMeetingEvents
+      summary: Server-Sent Events stream of the owning Admin's meeting start/end
+      x-roles: [PUBLIC]
+      security: []
+      description: |
+        Public route: the single-use ticket from `POST /meetings/events/ticket` is the only
+        credential (EventSource cannot send an Authorization header). The ticket is redeemed
+        atomically; a missing, expired or already used ticket, or a revoked session, is rejected
+        with 401 and the JSON error envelope before the stream starts. At most 3 concurrent
+        streams per User (429 beyond that).
+
+        The stream (`text/event-stream`, `Cache-Control: no-store`) carries only the caller's
+        own tenant's meetings:
+
+        ```
+        event: meeting
+        id: <meetingId>:LIVE
+        data: {"type":"meeting.started","meetingId":"<uuid>","status":"LIVE"}
+
+        event: meeting
+        id: <meetingId>:ENDED
+        data: {"type":"meeting.ended","meetingId":"<uuid>","status":"ENDED"}
+        ```
+
+        A `: ping` comment is sent about every 25 seconds; the session is re-checked on each
+        ping and the stream closes once it is revoked (sign-out, deactivation, password reset).
+        Streams are closed after at most 1 hour. On any close, reconnect with a new ticket.
+        Delivery is best effort: `GET /meetings/current` remains the source of truth — call it
+        after every (re)connect and keep polling it as the fallback.
+      parameters:
+        - { name: ticket, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream: { schema: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /meetings/{meetingId}:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    get:
+      tags: [meetings]
+      operationId: getMeeting
+      x-roles: [SUPER_ADMIN, ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/MeetingResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /meetings/{meetingId}/end:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      tags: [meetings]
+      operationId: endMeeting
+      summary: End the meeting (disconnects participants, finalises recordings)
+      x-roles: [ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/MeetingResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /meetings/{meetingId}/host-token:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      tags: [meetings]
+      operationId: issueHostToken
+      summary: Issue the Host's LiveKit tokens (LISTEN publish, TALK subscribe)
+      x-roles: [ADMIN]
+      description: |
+        Missing LiveKit rooms of the LIVE meeting are recreated first (same names and
+        configuration); tokens are only issued once both rooms exist.
+      responses:
+        "200": { $ref: "#/components/responses/MeetingConnectionResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /meetings/{meetingId}/join:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      tags: [participants]
+      operationId: joinMeeting
+      summary: Join as a User (atomic admission, then a short-lived LiveKit token)
+      x-roles: [USER]
+      description: |
+        Validates User status, Admin ownership, meeting status and capacity (300) atomically.
+        Returns two tokens (ADR-0003): LISTEN room (subscribe to the Host only, no publish) and
+        TALK room (no subscribe, `canPublish=false`). Publish permission is never in a join
+        token; it is granted per press by `ptt/start` (ADR-0005). Joining again while a session
+        is open returns the same session (`participantId`, `identity`). Capacity is enforced
+        atomically (`409 MEETING_FULL`).
+
+        If LiveKit closed the meeting's rooms (e.g. empty after a backend restart) they are
+        recreated before admission; the meeting stays LIVE until the Host ends it. If they cannot
+        be recreated the response is `503 SERVICE_UNAVAILABLE` (retryable) and no session is
+        admitted — a 200 is never returned while audio is unreachable.
+      responses:
+        "200": { $ref: "#/components/responses/MeetingConnectionResult" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`MEETING_FULL` or `MEETING_NOT_LIVE`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /meetings/{meetingId}/leave:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      tags: [participants]
+      operationId: leaveMeeting
+      x-roles: [USER]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+
+  /meetings/{meetingId}/participants:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    get:
+      tags: [participants]
+      operationId: listParticipants
+      x-roles: [SUPER_ADMIN, ADMIN]
+      responses:
+        "200":
+          description: Current participants
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        type: object
+                        required: [items, capacity, globalMute]
+                        properties:
+                          items: { type: array, items: { $ref: "#/components/schemas/Participant" } }
+                          capacity: { $ref: "#/components/schemas/Capacity" }
+                          globalMute: { type: boolean }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /meetings/{meetingId}/participants/{userId}/mute:
+    parameters:
+      - $ref: "#/components/parameters/MeetingId"
+      - $ref: "#/components/parameters/UserId"
+    post:
+      tags: [participants]
+      operationId: muteParticipant
+      summary: Host mutes a User (server-enforced; User cannot override)
+      x-roles: [ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /meetings/{meetingId}/participants/{userId}/unmute:
+    parameters:
+      - $ref: "#/components/parameters/MeetingId"
+      - $ref: "#/components/parameters/UserId"
+    post:
+      tags: [participants]
+      operationId: unmuteParticipant
+      x-roles: [ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /meetings/{meetingId}/mute-all:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      tags: [participants]
+      operationId: muteAll
+      summary: Global mute (Host microphone unaffected)
+      x-roles: [ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /meetings/{meetingId}/unmute-all:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      tags: [participants]
+      operationId: unmuteAll
+      x-roles: [ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # Server-enforced Push-to-Talk (ADR-0005). Users join the TALK room with
+  # canPublish=false; publish permission exists only inside a granted lease.
+  /meetings/{meetingId}/ptt/start:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      tags: [ptt]
+      operationId: startPtt
+      summary: Request publish permission for one PTT press
+      x-roles: [USER]
+      description: |
+        Validates identity, tenant ownership, meeting status (LIVE), the caller's open participant
+        session, account status, individual Host mute and global mute — atomically in PostgreSQL —
+        then grants LiveKit microphone publish permission in the TALK room. The app must keep the
+        microphone unpublished/muted until this returns 200; on timeout or error it must stay
+        muted and send `ptt/stop` with the same `clientSeq`.
+
+        Idempotent by `clientSeq` (monotonic per participant session): a repeated start returns
+        the same lease. A start for an older or already-ended `clientSeq` never grants. A new
+        `clientSeq` while a previous press is open supersedes it (lost release).
+        Backend, database or Redis failure never grants (fails closed).
+
+        Errors: `PTT_MUTED`, `PTT_GLOBAL_MUTED` (403); `MEETING_NOT_LIVE`, `PTT_NOT_IN_MEETING`,
+        `PTT_SEQUENCE_STALE`, `PTT_NOT_ACTIVE` (409); `RATE_LIMITED` (429);
+        `PTT_GRANT_FAILED`, `SERVICE_UNAVAILABLE` (503).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PttSequence" }
+      responses:
+        "200": { $ref: "#/components/responses/PttLeaseResult" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /meetings/{meetingId}/ptt/renew:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      tags: [ptt]
+      operationId: renewPtt
+      summary: Extend the lease while the button is held
+      x-roles: [USER]
+      description: |
+        The client renews every `renewAfterMs` while pressed. A lease that is neither released
+        nor renewed expires server-side (`LEASE_EXPIRED`) and permission is revoked. On
+        `PTT_NOT_ACTIVE` the app must stop transmitting immediately.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PttSequence" }
+      responses:
+        "200": { $ref: "#/components/responses/PttLeaseResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /meetings/{meetingId}/ptt/stop:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      tags: [ptt]
+      operationId: stopPtt
+      summary: Release — end the press and revoke publish permission
+      x-roles: [USER]
+      description: |
+        The app mutes/unpublishes locally first, then calls this. Idempotent. A stop for a
+        `clientSeq` whose start never arrived records a `CANCELLED` press so a delayed start can
+        never be granted. If the LiveKit revoke fails the end is still recorded and the revoke is
+        retried by the server (revoke outbox).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/PttSequence"
+                - properties:
+                    reason: { type: string, enum: [RELEASED, APP_BACKGROUNDED], default: RELEASED }
+      responses:
+        "200":
+          description: Press ended (or nothing was active)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        type: object
+                        required: [clientSeq]
+                        properties:
+                          pttId: { type: [string, "null"], format: uuid }
+                          clientSeq: { type: integer, format: int64 }
+                          endedAt: { type: [string, "null"], format: date-time }
+                          endReason:
+                            oneOf:
+                              - $ref: "#/components/schemas/PttEndReason"
+                              - type: "null"
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- recordings
+  /recordings:
+    get:
+      tags: [recordings]
+      operationId: listRecordings
+      summary: List recordings visible to the caller
+      x-roles: [SUPER_ADMIN, ADMIN, USER]
+      description: |
+        Users see only their own PTT recordings (type and userId filters are overridden). Admins see
+        only their tenant's recordings. Super Admin sees all. DELETED recordings are never listed.
+        Filtering, search, sorting and paging are server-side.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - name: type
+          in: query
+          schema: { $ref: "#/components/schemas/RecordingType" }
+        - name: meetingId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: userId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [PENDING, PROCESSING, COMPLETED, FAILED] }
+        - name: q
+          in: query
+          description: Case-insensitive substring of the meeting ID, recording ID, PTT segment ID, User display name or User ID.
+          schema: { type: string, maxLength: 100 }
+        - name: sort
+          in: query
+          description: Time is startedAt (createdAt when unknown); duration sorts put unknown durations last.
+          schema: { type: string, enum: [newest, oldest, longest, shortest], default: newest }
+      responses:
+        "200": { $ref: "#/components/responses/RecordingPage" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /recordings/{recordingId}:
+    parameters: [{ $ref: "#/components/parameters/RecordingId" }]
+    get:
+      tags: [recordings]
+      operationId: getRecording
+      x-roles: [SUPER_ADMIN, ADMIN, USER]
+      description: Not found for recordings outside the caller's scope (another tenant; for Users, anything but their own PTT).
+      responses:
+        "200":
+          description: Recording metadata
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data: { $ref: "#/components/schemas/Recording" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [recordings]
+      operationId: deleteRecording
+      summary: Delete a server-side recording (owning Admin or Super Admin)
+      description: |
+        Marks the recording DELETED (access, including previously issued links, stops immediately),
+        writes a `recording.delete` audit entry, then removes the storage object (retried on failure).
+        Users can never delete server recordings.
+      x-roles: [SUPER_ADMIN, ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: boolean, const: true }
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /recordings/{recordingId}/download-url:
+    parameters: [{ $ref: "#/components/parameters/RecordingId" }]
+    post:
+      tags: [recordings]
+      operationId: createRecordingDownloadUrl
+      summary: Issue a time-limited playback/download URL
+      description: |
+        Only for COMPLETED recordings visible to the caller. The URL is signed, expires after
+        `RECORDING_URL_TTL` (default 5 minutes) and never contains a storage key. With
+        `download=true` the content is served as an attachment.
+      x-roles: [SUPER_ADMIN, ADMIN, USER]
+      parameters:
+        - name: download
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Signed URL
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        type: object
+                        required: [url, expiresAt]
+                        properties:
+                          url:
+                            type: string
+                            format: uri-reference
+                            description: Path relative to the API origin, e.g. /api/v1/recordings/{id}/content?exp=…&sig=…
+                          expiresAt: { type: string, format: date-time }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /recordings/{recordingId}/content:
+    parameters: [{ $ref: "#/components/parameters/RecordingId" }]
+    get:
+      tags: [recordings]
+      operationId: getRecordingContent
+      x-roles: [PUBLIC]
+      summary: Stream or download a recording through a signed URL
+      description: |
+        Public route: the short-lived signature from /download-url is the only credential (audio
+        elements cannot send an Authorization header). The recording is re-checked on every
+        request, so deleted or no longer ready recordings stop being served. Supports Range requests.
+      security: []
+      parameters:
+        - { name: exp, in: query, required: true, schema: { type: integer } }
+        - { name: sig, in: query, required: true, schema: { type: string } }
+        - { name: dl, in: query, schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: Audio content
+          content:
+            audio/*: { schema: { type: string, format: binary } }
+        "206": { description: Partial content (Range request) }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- notifications & devices
+  /notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: In-app notification history (last 30 days)
+      x-roles: [USER]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: unread
+          in: query
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: Page of notifications
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/PageMeta"
+                          - properties:
+                              items: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+                              unreadCount: { type: integer, minimum: 0 }
+
+  /notifications/{notificationId}/read:
+    parameters: [{ $ref: "#/components/parameters/NotificationId" }]
+    post:
+      tags: [notifications]
+      operationId: markNotificationRead
+      x-roles: [USER]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /notifications/{notificationId}/unread:
+    parameters: [{ $ref: "#/components/parameters/NotificationId" }]
+    post:
+      tags: [notifications]
+      operationId: markNotificationUnread
+      x-roles: [USER]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /devices:
+    post:
+      tags: [devices]
+      operationId: registerDevice
+      summary: Register or refresh a push token for the current User
+      x-roles: [USER]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [platform, channel, token]
+              properties:
+                platform: { type: string, enum: [ANDROID, IOS, WEB] }
+                channel: { type: string, enum: [FCM, APNS, WEB_PUSH] }
+                token: { type: string, minLength: 1, maxLength: 4096 }
+                webPushKeys:
+                  type: object
+                  required: [p256dh, auth]
+                  properties:
+                    p256dh: { type: string }
+                    auth: { type: string }
+      responses:
+        "200":
+          description: Device registered
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        type: object
+                        required: [deviceId]
+                        properties:
+                          deviceId: { type: string, format: uuid }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  /devices/{deviceId}:
+    parameters:
+      - name: deviceId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [devices]
+      operationId: unregisterDevice
+      x-roles: [USER]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- audit & dashboard
+  /audit-logs:
+    get:
+      tags: [audit]
+      operationId: listAuditLogs
+      summary: Audit events (Admin — own tenant; Super Admin — all)
+      x-roles: [SUPER_ADMIN, ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - name: action
+          in: query
+          schema: { type: string, maxLength: 100 }
+      responses:
+        "200":
+          description: Page of audit events
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/PageMeta"
+                          - properties:
+                              items: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
+
+  /admin-notifications:
+    get:
+      tags: [notifications]
+      operationId: listAdminNotifications
+      summary: The calling Admin's in-app notifications (e.g. retention changed by a Super Admin)
+      x-roles: [ADMIN]
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Page of Admin notifications
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/PageMeta"
+                          - properties:
+                              items: { type: array, items: { $ref: "#/components/schemas/AdminNotification" } }
+                              unreadCount: { type: integer, minimum: 0 }
+
+  /admin-notifications/{notificationId}/read:
+    parameters: [{ $ref: "#/components/parameters/NotificationId" }]
+    post:
+      tags: [notifications]
+      operationId: markAdminNotificationRead
+      x-roles: [ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin-notifications/{notificationId}/unread:
+    parameters: [{ $ref: "#/components/parameters/NotificationId" }]
+    post:
+      tags: [notifications]
+      operationId: markAdminNotificationUnread
+      x-roles: [ADMIN]
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /dashboard/metrics:
+    get:
+      tags: [dashboard]
+      operationId: getDashboardMetrics
+      summary: Dashboard counters (tenant-scoped for Admins)
+      x-roles: [SUPER_ADMIN, ADMIN]
+      responses:
+        "200":
+          description: Metrics
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - properties:
+                      data: { $ref: "#/components/schemas/DashboardMetrics" }
+
+  # ---------------------------------------------------------------- webhooks
+  /webhooks/livekit:
+    post:
+      tags: [webhooks]
+      operationId: livekitWebhook
+      summary: LiveKit server webhook (participant/track/egress events)
+      security: []
+      x-roles: [LIVEKIT]
+      description: |
+        Authenticated by verifying the LiveKit-signed `Authorization` JWT and body hash. Not callable by clients.
+        `room_finished` for a room of a meeting that is still LIVE recreates the room.
+      requestBody:
+        required: true
+        content:
+          application/webhook+json:
+            schema: { type: object }
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived access token. Role and tenant claims are re-validated server-side; client-supplied role or IDs are never trusted.
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    From:
+      name: from
+      in: query
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      schema: { type: string, format: date-time }
+    AdminId:
+      name: adminId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    MeetingId:
+      name: meetingId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RecordingId:
+      name: recordingId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    NotificationId:
+      name: notificationId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  requestBodies:
+    Refresh:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [refreshToken]
+            properties:
+              refreshToken: { type: string, minLength: 32, maxLength: 256 }
+    ChangePassword:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [currentPassword, newPassword]
+            properties:
+              currentPassword: { type: string, minLength: 1, maxLength: 256, format: password }
+              newPassword: { $ref: "#/components/schemas/NewPassword" }
+
+  responses:
+    Empty:
+      description: Success with no payload
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/SuccessEnvelope" }
+    AdminSession:
+      description: Authenticated Admin session
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/TokenPair"
+                      - properties:
+                          admin: { $ref: "#/components/schemas/Admin" }
+    UserSession:
+      description: Authenticated User session
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/TokenPair"
+                      - properties:
+                          user: { $ref: "#/components/schemas/User" }
+    InvitationResult:
+      description: Invited Admin and whether the invitation email was delivered
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data:
+                    type: object
+                    required: [admin, emailSent]
+                    properties:
+                      admin: { $ref: "#/components/schemas/Admin" }
+                      emailSent: { type: boolean, description: "False: account created but email failed — resend the invitation." }
+    AdminCreated:
+      description: Admin
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data: { $ref: "#/components/schemas/Admin" }
+    UserResult:
+      description: User
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data: { $ref: "#/components/schemas/User" }
+    TemporaryCredential:
+      description: One-time temporary password (shown once; must be changed at next login)
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data:
+                    type: object
+                    required: [temporaryPassword]
+                    properties:
+                      temporaryPassword: { type: string }
+    AccessLinkResult:
+      description: Permanent access link
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data: { $ref: "#/components/schemas/AccessLink" }
+    RetentionPolicyState:
+      description: Retention policy state
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data: { $ref: "#/components/schemas/RetentionPolicyState" }
+    MeetingResult:
+      description: Meeting
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data: { $ref: "#/components/schemas/Meeting" }
+    LiveKitConnection:
+      description: LiveKit connection details (token is short-lived and meeting-scoped)
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data: { $ref: "#/components/schemas/LiveKitConnection" }
+    RecordingPage:
+      description: Page of recordings
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/PageMeta"
+                      - properties:
+                          items: { type: array, items: { $ref: "#/components/schemas/Recording" } }
+    Unauthenticated:
+      description: Missing, invalid or expired credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Forbidden:
+      description: Authenticated but not permitted
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    NotFound:
+      description: Not found — also returned for resources owned by another tenant, so existence is not disclosed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Conflict:
+      description: State conflict
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    ValidationFailed:
+      description: Request validation failed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    RateLimited:
+      description: Too many requests
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    Unavailable:
+      description: Dependency unavailable
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    MeetingConnectionResult:
+      description: LiveKit connections for both rooms of a meeting (tokens are short-lived and room-scoped)
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data: { $ref: "#/components/schemas/MeetingConnection" }
+    PttLeaseResult:
+      description: Publish permission granted (or lease renewed)
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - properties:
+                  data: { $ref: "#/components/schemas/PttLease" }
+
+  schemas:
+    # ---- envelope
+    SuccessEnvelope:
+      type: object
+      required: [success, message, data, requestId]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: {}
+        requestId: { type: string }
+    ErrorEnvelope:
+      type: object
+      required: [success, message, error, requestId]
+      properties:
+        success: { type: boolean, const: false }
+        message: { type: string }
+        error:
+          type: object
+          required: [code, details]
+          properties:
+            code: { $ref: "#/components/schemas/ErrorCode" }
+            details:
+              type: array
+              items:
+                type: object
+                required: [field, message]
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+        requestId: { type: string }
+    ErrorCode:
+      type: string
+      description: Stable machine-readable error codes. Must match backend `apperror` codes (enforced by test).
+      enum:
+        - VALIDATION_FAILED
+        - BAD_REQUEST
+        - UNAUTHENTICATED
+        - FORBIDDEN
+        - NOT_FOUND
+        - METHOD_NOT_ALLOWED
+        - CONFLICT
+        - RATE_LIMITED
+        - SERVICE_UNAVAILABLE
+        - INTERNAL_ERROR
+        - RETENTION_POLICY_REQUIRED
+        - RETENTION_POLICY_INVALID
+        - MEETING_ALREADY_ACTIVE
+        - MEETING_NOT_LIVE
+        - MEETING_FULL
+        - PASSWORD_CHANGE_REQUIRED
+        - PTT_MUTED
+        - PTT_GLOBAL_MUTED
+        - PTT_NOT_IN_MEETING
+        - PTT_SEQUENCE_STALE
+        - PTT_NOT_ACTIVE
+        - PTT_GRANT_FAILED
+    PageMeta:
+      type: object
+      required: [page, pageSize, total]
+      properties:
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+        total: { type: integer, minimum: 0 }
+
+    # ---- primitives
+    Username:
+      type: string
+      pattern: "^[A-Za-z0-9._-]{3,64}$"
+    MobileNumber:
+      type: string
+      description: >-
+        Indian mobile number only: 10 digits starting with 6-9, optionally prefixed with +91, 91 or 0
+        (e.g. "98765 43210", "+91 98765 43210"); spaces, dashes, dots and parentheses are accepted on
+        input. Stored/returned as "+91" + 10 digits ("+919876543210"). Unique per Admin (ADR-0002 §5).
+      pattern: "^\\+?[0-9 ().-]{10,30}$"
+    NewPassword:
+      type: string
+      format: password
+      minLength: 6
+      maxLength: 6
+      pattern: "^[A-Za-z0-9]{6}$"
+      description: Exactly 6 letters or digits (policy since 2026-11-10, all roles). Passwords set earlier keep working until changed.
+
+    # ---- auth
+    TokenPair:
+      type: object
+      required: [accessToken, accessTokenExpiresAt, refreshTokenExpiresAt, mustChangePassword]
+      properties:
+        accessToken: { type: string }
+        accessTokenExpiresAt: { type: string, format: date-time }
+        refreshToken:
+          type: string
+          description: Users (mobile app) only. Never returned to Admins — their refresh token is the HttpOnly `vm_admin_refresh` cookie.
+        refreshTokenExpiresAt: { type: string, format: date-time }
+        mustChangePassword:
+          type: boolean
+          description: When true, every endpoint except change-password, logout and GET /me returns 403 PASSWORD_CHANGE_REQUIRED.
+    UserIdLogin:
+      type: object
+      required: [method, userId, password]
+      properties:
+        method: { type: string, const: USER_ID }
+        userId: { type: string, pattern: "^[Uu][Ss][Rr]-?[0-9]{6,}$", description: "USR100001; the pre-2026-11-10 form USR-100001 is still accepted." }
+        password: { type: string, minLength: 1, maxLength: 256, format: password }
+
+    # ---- accounts
+    AdminStatus:
+      type: string
+      enum: [PENDING_INVITATION, ACTIVE, DEACTIVATED]
+    Admin:
+      type: object
+      description: Admin profile (ADR-0004). Profile photo is out of scope.
+      required: [id, role, userId, username, displayName, email, mobileNumber, organizationName, status, mustChangePassword, createdAt]
+      properties:
+        id: { type: string, format: uuid, description: Generated and immutable. }
+        role: { type: string, enum: [SUPER_ADMIN, ADMIN], description: Immutable. }
+        userId: { type: [string, "null"], pattern: "^ADM[0-9]{6,}$", description: "Regular Admins: system-generated, immutable sign-in User ID. null for the Super Admin." }
+        username: { type: string, description: "Super Admin: sign-in username. Regular Admins: internal (equals userId for new Admins); never accepted for sign-in." }
+        displayName: { type: string, description: "Mandatory; self-service." }
+        email: { type: [string, "null"], format: email, description: "Super Admin only (changed only via verification). Always null for regular Admins, who have no email." }
+        mobileNumber: { type: [string, "null"], description: "Optional; Indian mobile, +91 and 10 digits." }
+        organizationName: { type: [string, "null"], description: Optional. }
+        pendingEmailChange:
+          description: Only on GET /me for the caller.
+          oneOf:
+            - type: object
+              properties:
+                email: { type: string, format: email }
+                expiresAt: { type: string, format: date-time }
+            - type: "null"
+        status: { $ref: "#/components/schemas/AdminStatus" }
+        mustChangePassword: { type: boolean }
+        lastLoginAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+    UserStatus:
+      type: string
+      description: DELETED (anonymised) Users are visible to Super Admin only.
+      enum: [ACTIVE, DEACTIVATED, DELETED]
+    User:
+      type: object
+      required: [id, publicUserId, adminId, displayName, mobileNumber, email, status, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        publicUserId: { type: string, pattern: "^USR[0-9]{6,}$", description: "Globally unique, generated, never reused." }
+        adminId: { type: string, format: uuid }
+        displayName: { type: string, description: "Mandatory. \"Deleted User\" for anonymised accounts." }
+        mobileNumber: { type: [string, "null"], description: "Indian mobile, +91 and 10 digits. Null only for DELETED Users." }
+        email: { type: [string, "null"], format: email, description: Optional. }
+        status: { $ref: "#/components/schemas/UserStatus" }
+        lastLoginAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AccessLink:
+      type: object
+      required: [url, createdAt]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Built from PUBLIC_BASE_URL. Contains only the link code — never credentials or LiveKit tokens.
+        createdAt: { type: string, format: date-time }
+
+    # ---- retention
+    RetentionPolicyState:
+      type: object
+      required: [adminId, configured, valid, policy, limits]
+      properties:
+        adminId: { type: string, format: uuid }
+        configured:
+          type: boolean
+          description: False when no ACTIVE policy exists; meetings cannot be started.
+        valid:
+          type: boolean
+          description: False when the ACTIVE policy violates the currently configured limits; meetings cannot be started until it is updated.
+        violation: { type: [string, "null"], description: Why the ACTIVE policy is invalid. }
+        policy:
+          oneOf:
+            - $ref: "#/components/schemas/RetentionPolicy"
+            - type: "null"
+        limits:
+          type: object
+          description: Currently enforced bounds. Null means no limit is configured (pending legal review).
+          properties:
+            minDays: { type: [integer, "null"] }
+            maxDays: { type: [integer, "null"] }
+    RetentionPolicy:
+      type: object
+      required: [id, retentionDays, createdByAdminId, changeReason, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        retentionDays: { type: integer, minimum: 1 }
+        createdByAdminId: { type: string, format: uuid, description: The owning Admin or the Super Admin who set it. }
+        changeReason: { type: [string, "null"], description: Mandatory when set by a Super Admin. }
+        createdAt: { type: string, format: date-time }
+    AdminNotification:
+      type: object
+      required: [id, type, title, body, metadata, read, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [RETENTION_POLICY_CHANGED_BY_SUPER_ADMIN] }
+        title: { type: string }
+        body: { type: string }
+        metadata: { type: object }
+        read: { type: boolean }
+        createdAt: { type: string, format: date-time }
+
+    # ---- meetings
+    MeetingEventsTicket:
+      type: object
+      required: [ticket, expiresAt]
+      properties:
+        ticket: { type: string, description: Single-use credential for GET /meetings/events. }
+        expiresAt: { type: string, format: date-time }
+    MeetingStatus:
+      type: string
+      enum: [LIVE, ENDING, ENDED]
+    Meeting:
+      type: object
+      required: [id, adminId, status, startedAt, globalMute, capacity]
+      properties:
+        id: { type: string, format: uuid }
+        adminId: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/MeetingStatus" }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: [string, "null"], format: date-time }
+        globalMute: { type: boolean }
+        capacity: { $ref: "#/components/schemas/Capacity" }
+        retentionDays:
+          type: integer
+          description: Retention applied to this meeting's recordings (policy version at start). Admin-only.
+    Capacity:
+      type: object
+      required: [max, current]
+      properties:
+        max: { type: integer, minimum: 1, maximum: 300 }
+        current: { type: integer, minimum: 0 }
+    Participant:
+      type: object
+      required: [participantId, userId, publicUserId, displayName, joinedAt, muted, connectionState]
+      properties:
+        participantId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        publicUserId: { type: string }
+        displayName: { type: string }
+        joinedAt: { type: string, format: date-time }
+        muted: { type: boolean, description: Individually muted by the Host }
+        speaking: { type: boolean }
+        connectionState: { type: string, enum: [CONNECTED, RECONNECTING, DISCONNECTED] }
+    LiveKitConnection:
+      type: object
+      required: [url, token, expiresAt]
+      properties:
+        url: { type: string, description: LiveKit WebSocket URL }
+        token: { type: string, description: "Short-lived, single-room access token. Never place in links or logs." }
+        expiresAt: { type: string, format: date-time }
+        participantId: { type: string, format: uuid }
+    PttEndReason:
+      type: string
+      description: Authoritative server-side end reason (ADR-0005).
+      enum: [RELEASED, APP_BACKGROUNDED, DISCONNECTED, ERROR, MEETING_ENDED, HOST_MUTED, GLOBAL_MUTED,
+             LEASE_EXPIRED, GRANT_FAILED, CANCELLED, ACCOUNT_DEACTIVATED, SUPERSEDED]
+    MeetingConnection:
+      type: object
+      required: [meetingId, identity, listen, talk]
+      properties:
+        meetingId: { type: string, format: uuid }
+        participantId: { type: string, format: uuid, description: User sessions only }
+        identity: { type: string, description: "LiveKit identity (`user:<participantId>` or `host:<adminId>`)" }
+        listen: { $ref: "#/components/schemas/LiveKitConnection" }
+        talk: { $ref: "#/components/schemas/LiveKitConnection" }
+    PttSequence:
+      type: object
+      required: [clientSeq]
+      properties:
+        clientSeq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Monotonic per participant session; identifies one press.
+    PttLease:
+      type: object
+      required: [pttId, clientSeq, grantedAt, leaseExpiresAt, renewAfterMs]
+      properties:
+        pttId: { type: string, format: uuid }
+        clientSeq: { type: integer, format: int64 }
+        grantedAt: { type: string, format: date-time, description: Authoritative start (LiveKit grant confirmed). }
+        leaseExpiresAt: { type: string, format: date-time }
+        renewAfterMs: { type: integer }
+
+    # ---- recordings
+    RecordingType:
+      type: string
+      enum: [COMPLETE, PTT]
+    Recording:
+      type: object
+      required: [id, meetingId, type, status, createdAt, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        meetingId: { type: string, format: uuid }
+        type: { $ref: "#/components/schemas/RecordingType" }
+        userId: { type: [string, "null"], format: uuid }
+        status: { type: string, enum: [PENDING, PROCESSING, COMPLETED, FAILED] }
+        durationMs: { type: [integer, "null"], minimum: 0 }
+        sizeBytes: { type: [integer, "null"], minimum: 0 }
+        startedAt: { type: [string, "null"], format: date-time }
+        endedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        expiresAt:
+          type: string
+          format: date-time
+          description: Fixed when the recording is created; unaffected by later policy changes.
+        participantCount:
+          type: [integer, "null"]
+          minimum: 0
+          description: COMPLETE only — distinct Users who joined the meeting. Null for PTT.
+        userDisplayName:
+          type: [string, "null"]
+          description: PTT only — the User's current display name (null for COMPLETE and for deleted Users).
+        publicUserId:
+          type: [string, "null"]
+          description: PTT only — the User's public User ID (USR…).
+        pttSegmentId:
+          type: [string, "null"]
+          format: uuid
+          description: PTT only — the server-authorised PTT segment (lease) this recording covers.
+
+    # ---- notifications
+    Notification:
+      type: object
+      required: [id, type, title, body, read, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [MEETING_STARTED, MEETING_ENDED, ACCOUNT_DEACTIVATED, ACCOUNT_REACTIVATED] }
+        meetingId: { type: [string, "null"], format: uuid }
+        title: { type: string }
+        body: { type: string }
+        read: { type: boolean }
+        createdAt: { type: string, format: date-time }
+
+    # ---- audit & dashboard
+    AuditEvent:
+      type: object
+      required: [id, occurredAt, actorType, action, outcome]
+      properties:
+        id: { type: integer, format: int64 }
+        occurredAt: { type: string, format: date-time }
+        actorType: { type: string, enum: [SUPER_ADMIN, ADMIN, USER, SYSTEM, ANONYMOUS] }
+        actorId: { type: [string, "null"], format: uuid }
+        tenantAdminId: { type: [string, "null"], format: uuid }
+        action: { type: string }
+        targetType: { type: [string, "null"] }
+        targetId: { type: [string, "null"] }
+        outcome: { type: string, enum: [SUCCESS, FAILURE] }
+        requestId: { type: [string, "null"] }
+        metadata: { type: object }
+    DashboardMetrics:
+      type: object
+      required: [totalUsers, activeUsers, deactivatedUsers, totalMeetings, liveMeeting, totalRecordings, retentionPolicyConfigured]
+      properties:
+        totalUsers: { type: integer, minimum: 0 }
+        activeUsers: { type: integer, minimum: 0 }
+        deactivatedUsers: { type: integer, minimum: 0 }
+        totalMeetings: { type: integer, minimum: 0 }
+        liveMeeting:
+          oneOf:
+            - $ref: "#/components/schemas/Meeting"
+            - type: "null"
+        totalRecordings: { type: integer, minimum: 0 }
+        retentionPolicyConfigured:
+          type: boolean
+          description: Lets the dashboard prompt the Admin to configure retention before starting a meeting.
+
+    HealthStatus:
+      type: object
+      required: [status, dependencies]
+      properties:
+        status: { type: string }
+        dependencies:
+          type: array
+          items:
+            type: object
+            required: [name, status]
+            properties:
+              name: { type: string }
+              status: { type: string, enum: [ok, unavailable] }

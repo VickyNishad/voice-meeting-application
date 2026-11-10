@@ -1,0 +1,15 @@
+capacity: users=100 speakers=10 evil=10 window=30s single-pc=false
+  joined 50/100 (4s)
+  joined 100/100 (7s)
+  joins: 100 ok, 0 failed, total 7.015s
+
+== results
+users_joined          100/100 (failures 0)
+join_seconds          p50=1.70 p95=1.86 max=1.92 (total 7.0s, parallel=25)
+host_audio_delivery   100/100 users >=95% of expected packets; min=1.000 p5=1.000 median=1.000
+ptt_at_host           10/10 speakers >=95%; min=1.000 median=1.000 (publish errors 0)
+isolation_leak_pkts   0 (from 10 modified clients; must be 0)
+livekit_cpu_percent   avg=74 max=93 (100 = one core; 15 samples)
+livekit_mem_mib       max=248 (idle baseline 89)
+livekit_net_mbps      in=1.29 out=8.64
+generator_cpu_percent 55 (load generator shares this machine)

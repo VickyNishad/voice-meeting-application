@@ -1,0 +1,50 @@
+# Secrets — never commit real environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.jks
+*.keystore
+google-services.json
+GoogleService-Info.plist
+key.properties
+
+# Local runtime data
+/data/
+/var/
+*.log
+
+# Go
+backend/bin/
+backend/tmp/
+*.test
+*.out
+coverage.*
+
+# Flutter / Dart
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/build/
+**/.packages
+**/.pub-cache/
+**/.pub/
+**/coverage/
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# PoC generated media
+poc/**/testdata/
+
+# PoC outputs
+poc/out/
+poc/bin/

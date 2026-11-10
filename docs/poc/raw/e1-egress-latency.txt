@@ -1,0 +1,36 @@
+E1 Egress latency against http://localhost:57880 (2026-11-08T01:11:30+05:30)
+  Track trial 0: start→ACTIVE 767 ms, stop→COMPLETE 57 ms, startLoss 684 ms, endLoss -1 ms, deficit 680 ms, corr 0.91/0.91
+  Track trial 1: start→ACTIVE 763 ms, stop→COMPLETE 65 ms, startLoss 683 ms, endLoss -1 ms, deficit 676 ms, corr 0.91/0.91
+  Track trial 2: start→ACTIVE 773 ms, stop→COMPLETE 55 ms, startLoss 701 ms, endLoss 13 ms, deficit 707 ms, corr 0.91/0.91
+  Track trial 3: start→ACTIVE 761 ms, stop→COMPLETE 57 ms, startLoss 683 ms, endLoss -3 ms, deficit 675 ms, corr 0.91/0.91
+  Track trial 4: start→ACTIVE 764 ms, stop→COMPLETE 56 ms, startLoss 682 ms, endLoss 2 ms, deficit 677 ms, corr 0.91/0.91
+  Track trial 5: start→ACTIVE 759 ms, stop→COMPLETE 69 ms, startLoss 683 ms, endLoss -4 ms, deficit 673 ms, corr 0.91/0.91
+  Track trial 6: start→ACTIVE 758 ms, stop→COMPLETE 69 ms, startLoss 682 ms, endLoss -4 ms, deficit 672 ms, corr 0.91/0.91
+  Track trial 7: start→ACTIVE 777 ms, stop→COMPLETE 67 ms, startLoss 701 ms, endLoss -4 ms, deficit 691 ms, corr 0.91/0.90
+  Track trial 8: start→ACTIVE 767 ms, stop→COMPLETE 55 ms, startLoss 688 ms, endLoss 5 ms, deficit 681 ms, corr 0.91/0.91
+  Track trial 9: start→ACTIVE 753 ms, stop→COMPLETE 50 ms, startLoss 682 ms, endLoss 11 ms, deficit 687 ms, corr 0.91/0.91
+
+== Track Egress (10 trials, 0 failed, 0 not located [corr<0.6])
+  start API call          n=10 min=524 p50=527 p95=532 max=532 ms
+  start request → ACTIVE  n=10 min=753 p50=764 p95=777 max=777 ms
+  stop API call           n=10 min=3 p50=6 p95=8 max=8 ms
+  stop request → COMPLETE n=10 min=50 p50=57 p95=69 max=69 ms
+  audio lost after start request   n=10 min=682 p50=683 p95=701 max=701 ms
+  audio lost before stop request   n=10 min=-4 p50=-1 p95=13 max=13 ms
+  duration deficit (stop−start − file duration) n=10 min=672 p50=680 p95=707 max=707 ms
+
+  RoomComposite trial 0: start→ACTIVE 858 ms, stop→COMPLETE 43 ms, startLoss 684 ms, endLoss 14 ms, deficit 692 ms, corr 0.91/0.91
+  RoomComposite trial 1: start→ACTIVE 851 ms, stop→COMPLETE 55 ms, startLoss 683 ms, endLoss 7 ms, deficit 684 ms, corr 0.91/0.91
+  RoomComposite trial 2: start→ACTIVE 856 ms, stop→COMPLETE 53 ms, startLoss 684 ms, endLoss 11 ms, deficit 690 ms, corr 0.91/0.91
+  RoomComposite trial 3: start→ACTIVE 860 ms, stop→COMPLETE 72 ms, startLoss 682 ms, endLoss -3 ms, deficit 674 ms, corr 0.91/0.91
+  RoomComposite trial 4: start→ACTIVE 854 ms, stop→COMPLETE 43 ms, startLoss 683 ms, endLoss 11 ms, deficit 688 ms, corr 0.91/0.91
+
+== RoomComposite Egress (5 trials, 0 failed, 0 not located [corr<0.6])
+  start API call          n=5 min=526 p50=527 p95=540 max=540 ms
+  start request → ACTIVE  n=5 min=851 p50=856 p95=860 max=860 ms
+  stop API call           n=5 min=4 p50=6 p95=9 max=9 ms
+  stop request → COMPLETE n=5 min=43 p50=53 p95=72 max=72 ms
+  audio lost after start request   n=5 min=682 p50=683 p95=684 max=684 ms
+  audio lost before stop request   n=5 min=-3 p50=11 p95=14 max=14 ms
+  duration deficit (stop−start − file duration) n=5 min=674 p50=688 p95=692 max=692 ms
+

@@ -1,0 +1,18 @@
+capacity: users=100 speakers=0 evil=0 window=30s single-pc=true
+  joined 50/100 (3s)
+  joins: 98 ok, 2 failed, total 5.184s
+window_start_unix     1794065033
+window_end_unix       1794065063
+
+== results
+users_joined          98/100 (failures 2)
+first_join_error      g2-user-0003 join cap-l-1794064989: could not connect after timeout
+join_seconds          p50=1.09 p95=1.73 max=2.27 (total 5.2s, parallel=25)
+host_audio_delivery   0/98 users >=95% of expected packets; min=0.741 p5=0.741 median=0.741
+ptt_at_host           0/0 speakers >=95%; min=NaN median=NaN (publish errors 0)
+isolation_leak_pkts   0 (from 0 modified clients; must be 0)
+livekit_cpu_percent   avg=0 max=0 (100 = one core; 0 samples)
+livekit_mem_mib       max=0 (idle baseline 0)
+livekit_net_mbps      in=0.00 out=0.00
+generator_cpu_percent 205 (load generator shares this machine)
+docker stats unavailable: docker stats disabled
