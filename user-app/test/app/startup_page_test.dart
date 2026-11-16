@@ -8,7 +8,7 @@ import 'package:voicemeeting_user/core/constants/app_config.dart';
 import 'package:voicemeeting_user/core/errors/api_exception.dart';
 import 'package:voicemeeting_user/di/providers.dart';
 
-const _validConfig = AppConfig(apiBaseUrl: 'http://localhost:58080', environment: 'local');
+const _validConfig = AppConfig(apiBaseUrl: 'http://localhost:58080', environment: 'dev');
 
 Widget _wrap(List<Override> overrides) => ProviderScope(
   overrides: overrides,
@@ -18,7 +18,7 @@ Widget _wrap(List<Override> overrides) => ProviderScope(
 void main() {
   testWidgets('shows configuration error when API_BASE_URL is missing', (tester) async {
     await tester.pumpWidget(
-      _wrap([appConfigProvider.overrideWithValue(const AppConfig(apiBaseUrl: '', environment: 'local'))]),
+      _wrap([appConfigProvider.overrideWithValue(const AppConfig(apiBaseUrl: '', environment: 'dev'))]),
     );
     expect(find.text('Configuration error'), findsOneWidget);
     expect(find.textContaining('API_BASE_URL is not set'), findsOneWidget);

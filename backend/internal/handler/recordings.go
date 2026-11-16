@@ -43,9 +43,14 @@ type recordingDTO struct {
 	UserDisplayName *string `json:"userDisplayName"`
 	PublicUserID    *string `json:"publicUserId"`
 	PTTSegmentID    *string `json:"pttSegmentId"`
+	// FAILED only: why the recording could not be produced.
+	FailureReason *string `json:"failureReason"`
+	// Readable identifiers: PTT-USR100001-20261116-143205 / MTG-ADM100001-20261116-1430.
+	Code        string `json:"code"`
+	MeetingCode string `json:"meetingCode"`
 }
 
-func toRecordingDTO(x *repository.Recording) recordingDTO {
+func (h *Recordings) toRecordingDTO(x *repository.Recording) recordingDTO {
 	str := func(id *uuid.UUID) *string {
 		if id == nil {
 			return nil
@@ -53,10 +58,12 @@ func toRecordingDTO(x *repository.Recording) recordingDTO {
 		s := id.String()
 		return &s
 	}
-	return recordingDTO{ID: x.ID.String(), MeetingID: x.MeetingID.String(), Type: x.Type, UserID: str(x.UserID),
+	dto := recordingDTO{ID: x.ID.String(), MeetingID: x.MeetingID.String(), Type: x.Type, UserID: str(x.UserID),
 		Status: x.Status, DurationMs: x.DurationMs, SizeBytes: x.SizeBytes, StartedAt: x.StartedAt, EndedAt: x.EndedAt,
 		CreatedAt: x.CreatedAt, ExpiresAt: x.ExpiresAt, ParticipantCount: x.ParticipantCount,
-		UserDisplayName: x.UserDisplayName, PublicUserID: x.PublicUserID, PTTSegmentID: str(x.PTTEventID)}
+		UserDisplayName: x.UserDisplayName, PublicUserID: x.PublicUserID, PTTSegmentID: str(x.PTTEventID), FailureReason: x.FailureReason}
+	dto.Code, dto.MeetingCode = h.R.Codes(x)
+	return dto
 }
 
 var (
@@ -125,7 +132,7 @@ func (h *Recordings) List(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]recordingDTO, 0, len(items))
 	for _, x := range items {
-		out = append(out, toRecordingDTO(x))
+		out = append(out, h.toRecordingDTO(x))
 	}
 	pg = pg.Normalize()
 	httpx.OK(w, r, "OK", map[string]any{"items": out, "page": pg.Number, "pageSize": pg.Size, "total": total})
@@ -138,7 +145,7 @@ func (h *Recordings) Get(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 		h.fail(w, r, err)
 		return
 	}
-	httpx.OK(w, r, "OK", toRecordingDTO(x))
+	httpx.OK(w, r, "OK", h.toRecordingDTO(x))
 }
 
 type deleteRecordingReq struct {

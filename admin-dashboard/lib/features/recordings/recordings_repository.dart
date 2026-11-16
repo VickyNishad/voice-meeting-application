@@ -74,6 +74,9 @@ RecordingItem recordingFromJson(Map<String, dynamic> j) {
     startedAt: t('startedAt'),
     endedAt: t('endedAt'),
     participantCount: i('participantCount'),
+    failureReason: j['failureReason'] as String?,
+    code: j['code'] as String?,
+    meetingCode: j['meetingCode'] as String?,
   );
 }
 

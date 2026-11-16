@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+!.env.dev.example
+!.env.uat.example
+!.env.prod.example
 *.pem
 *.key
 *.p8
@@ -48,3 +51,6 @@ poc/**/testdata/
 # PoC outputs
 poc/out/
 poc/bin/
+
+# Flutter per-device local overrides
+**/config/*.local.json

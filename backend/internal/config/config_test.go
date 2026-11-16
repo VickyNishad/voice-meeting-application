@@ -13,15 +13,17 @@ func lookupFrom(m map[string]string) LookupFunc {
 
 func validEnv() map[string]string {
 	return map[string]string{
-		"APP_ENV":                  "local",
+		"APP_ENV":                  "dev",
 		"DATABASE_URL":             "postgres://u:p@localhost:5432/db?sslmode=disable",
 		"REDIS_ADDR":               "localhost:6379",
 		"API_CORS_ALLOWED_ORIGINS": "http://localhost:58100, http://localhost:58200/",
 		"JWT_SIGNING_KEY":          "0123456789abcdef0123456789abcdef",
 		"LIVEKIT_URL":              "ws://localhost:7880", "LIVEKIT_API_KEY": "devkey", "LIVEKIT_API_SECRET": "0123456789abcdef0123456789abcdef",
-		"PUBLIC_BASE_URL":     "http://localhost:58080",
-		"ADMIN_DASHBOARD_URL": "http://localhost:58100",
-		"SMTP_FROM":           "no-reply@localhost",
+		"PUBLIC_BASE_URL":      "http://localhost:58080",
+		"ADMIN_DASHBOARD_URL":  "http://localhost:58100",
+		"SMTP_FROM":            "no-reply@localhost",
+		"STORAGE_PROVIDER":     "local",
+		"LOCAL_RECORDING_PATH": "/app/data/recordings",
 	}
 }
 
@@ -59,16 +61,20 @@ func TestLoadFrom_Rejections(t *testing.T) {
 		"non-postgres url":      {"DATABASE_URL": "mysql://x"},
 		"min > max conns":       {"DATABASE_MIN_CONNS": "10", "DATABASE_MAX_CONNS": "5"},
 		"redis db range":        {"REDIS_DB": "99"},
-		"prod http origin":      {"APP_ENV": "production", "REDIS_PASSWORD": "x", "DATABASE_URL": "postgres://h/db?sslmode=require"},
-		"prod no redis pass":    {"APP_ENV": "production", "API_CORS_ALLOWED_ORIGINS": "https://a.test", "DATABASE_URL": "postgres://h/db?sslmode=require"},
-		"prod sslmode=disable":  {"APP_ENV": "production", "REDIS_PASSWORD": "x", "API_CORS_ALLOWED_ORIGINS": "https://a.test"},
+		"legacy env name":       {"APP_ENV": "local"},
+		"legacy production":     {"APP_ENV": "production"},
+		"prod http origin":      {"APP_ENV": "prod", "REDIS_PASSWORD": "x", "DATABASE_URL": "postgres://h/db?sslmode=require"},
+		"prod no redis pass":    {"APP_ENV": "prod", "API_CORS_ALLOWED_ORIGINS": "https://a.test", "DATABASE_URL": "postgres://h/db?sslmode=require"},
+		"prod sslmode=disable":  {"APP_ENV": "prod", "REDIS_PASSWORD": "x", "API_CORS_ALLOWED_ORIGINS": "https://a.test"},
+		"renamed storage var":   {"STORAGE_LOCAL_ROOT": "/x"},
+		"renamed url ttl":       {"RECORDING_URL_TTL": "5m"},
 		"short jwt key":         {"JWT_SIGNING_KEY": "short"},
 		"base url with query":   {"PUBLIC_BASE_URL": "http://a.test/?x=1"},
 		"relative base url":     {"ADMIN_DASHBOARD_URL": "/admin"},
 		"bad duration":          {"ACCESS_TOKEN_TTL": "soon"},
 		"duration out of range": {"ACCESS_TOKEN_TTL": "5s"},
 		"bad trusted proxy":     {"TRUSTED_PROXIES": "not-an-ip"},
-		"s3 not yet supported":  {"STORAGE_DRIVER": "s3"},
+		"dev with s3":           {"STORAGE_PROVIDER": "s3"},
 	}
 	for name, override := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -84,26 +90,36 @@ func TestLoadFrom_Rejections(t *testing.T) {
 }
 
 func TestLoadFrom_ProductionValid(t *testing.T) {
+	cfg, err := LoadFrom(lookupFrom(prodEnv(nil)))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !cfg.IsProduction() || !cfg.IsDeployed() || cfg.Storage.Provider != "s3" {
+		t.Fatalf("expected prod with s3: %+v", cfg.Storage)
+	}
+}
+
+// prodEnv is a complete, valid prod configuration (with optional overrides).
+func prodEnv(over map[string]string) map[string]string {
 	env := map[string]string{
-		"APP_ENV":                  "production",
-		"DATABASE_URL":             "postgres://u:p@db:5432/x?sslmode=require",
+		"APP_ENV":                  "prod",
+		"DATABASE_URL":             "postgres://u:p@db.example.test:5432/vm_prod?sslmode=require",
+		"DATABASE_EXPECTED_NAME":   "vm_prod",
 		"REDIS_ADDR":               "redis:6379",
 		"REDIS_PASSWORD":           "secret",
 		"API_CORS_ALLOWED_ORIGINS": "https://admin.example.test",
 		"JWT_SIGNING_KEY":          "0123456789abcdef0123456789abcdef",
-		"LIVEKIT_URL":              "wss://livekit.example.test", "LIVEKIT_API_KEY": "devkey", "LIVEKIT_API_SECRET": "0123456789abcdef0123456789abcdef",
+		"LIVEKIT_URL":              "wss://livekit.example.test", "LIVEKIT_API_KEY": "prodkey", "LIVEKIT_API_SECRET": "0123456789abcdef0123456789abcdef",
 		"PUBLIC_BASE_URL":     "https://app.example.test",
 		"ADMIN_DASHBOARD_URL": "https://admin.example.test",
 		"SMTP_FROM":           "no-reply@example.test",
-		"STORAGE_S3_BUCKET":   "vm-recordings-prod", "AWS_REGION": "ap-south-1",
+		"LOG_FORMAT":          "json",
+		"STORAGE_PROVIDER":    "s3", "S3_BUCKET": "vm-recordings-prod", "AWS_REGION": "ap-south-1", "S3_PREFIX": "prod/recordings",
 	}
-	cfg, err := LoadFrom(lookupFrom(env))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	for k, v := range over {
+		env[k] = v
 	}
-	if !cfg.IsProduction() {
-		t.Fatal("expected production")
-	}
+	return env
 }
 
 func TestParseDotEnv(t *testing.T) {
@@ -194,12 +210,8 @@ func TestLoadFrom_AuthDefaultsAndProxies(t *testing.T) {
 }
 
 func TestLoadFrom_ProductionRequiresHTTPSURLs(t *testing.T) {
-	env := map[string]string{
-		"APP_ENV": "production", "DATABASE_URL": "postgres://u:p@db/x?sslmode=require", "REDIS_ADDR": "r:6379",
-		"REDIS_PASSWORD": "x", "JWT_SIGNING_KEY": "0123456789abcdef0123456789abcdef", "SMTP_FROM": "a@b.test",
-		"PUBLIC_BASE_URL": "http://app.example.test", "ADMIN_DASHBOARD_URL": "https://admin.example.test",
-	}
-	if _, err := LoadFrom(lookupFrom(env)); err == nil || !strings.Contains(err.Error(), "PUBLIC_BASE_URL must use https") {
+	if _, err := LoadFrom(lookupFrom(prodEnv(map[string]string{"PUBLIC_BASE_URL": "http://app.example.test"}))); err == nil ||
+		!strings.Contains(err.Error(), "PUBLIC_BASE_URL must use https") {
 		t.Fatalf("expected https error, got %v", err)
 	}
 }

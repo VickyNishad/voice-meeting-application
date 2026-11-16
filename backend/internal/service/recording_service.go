@@ -17,6 +17,7 @@ import (
 	"voicemeetingplatform/backend/internal/apperror"
 	"voicemeetingplatform/backend/internal/auth"
 	"voicemeetingplatform/backend/internal/domain/audit"
+	"voicemeetingplatform/backend/internal/recordingname"
 	"voicemeetingplatform/backend/internal/repository"
 	"voicemeetingplatform/backend/internal/storage"
 )
@@ -38,21 +39,69 @@ const (
 //
 // Anything outside the caller's scope is reported as not found.
 type RecordingService struct {
-	d   *Deps
-	key []byte
-	ttl time.Duration
-	now func() time.Time
+	d     *Deps
+	key   []byte
+	ttl   time.Duration  // playback URLs
+	dlTTL time.Duration  // download URLs
+	loc   *time.Location // time zone of readable recording names
+	now   func() time.Time
 }
 
 // NewRecordingService wires the service. signingKey authenticates playback
-// URLs; ttl is their lifetime.
-func NewRecordingService(d *Deps, signingKey []byte, ttl time.Duration) *RecordingService {
+// URLs; ttl is the lifetime of playback URLs and downloadTTL (optional, default
+// ttl) the lifetime of download URLs.
+func NewRecordingService(d *Deps, signingKey []byte, ttl time.Duration, downloadTTL ...time.Duration) *RecordingService {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
+	dl := ttl
+	if len(downloadTTL) > 0 && downloadTTL[0] > 0 {
+		dl = downloadTTL[0]
+	}
 	m := hmac.New(sha256.New, signingKey)
 	m.Write([]byte("voicemeeting/recording-url/v1"))
-	return &RecordingService{d: d, key: m.Sum(nil), ttl: ttl, now: time.Now}
+	return &RecordingService{d: d, key: m.Sum(nil), ttl: ttl, dlTTL: dl, loc: time.UTC, now: time.Now}
+}
+
+// WithTimeZone sets the time zone used in readable recording names.
+func (s *RecordingService) WithTimeZone(loc *time.Location) *RecordingService {
+	if loc != nil {
+		s.loc = loc
+	}
+	return s
+}
+
+// NameInfo describes a recording for readable naming (codes, file names).
+func NameInfo(x *repository.Recording) recordingname.Info {
+	i := recordingname.Info{ID: x.ID, Type: x.Type}
+	if x.PublicAdminID != nil {
+		i.PublicAdminID = *x.PublicAdminID
+	}
+	if x.PublicUserID != nil {
+		i.PublicUserID = *x.PublicUserID
+	}
+	if x.UserDisplayName != nil {
+		i.UserDisplayName = *x.UserDisplayName
+	}
+	if x.MeetingStartedAt != nil {
+		i.MeetingStartedAt = *x.MeetingStartedAt
+	}
+	switch {
+	case x.StartedAt != nil:
+		i.StartedAt = *x.StartedAt
+	default:
+		i.StartedAt = x.CreatedAt
+	}
+	if i.MeetingStartedAt.IsZero() {
+		i.MeetingStartedAt = i.StartedAt
+	}
+	return i
+}
+
+// Codes returns the readable recording code and meeting code.
+func (s *RecordingService) Codes(x *repository.Recording) (code, meetingCode string) {
+	i := NameInfo(x)
+	return recordingname.Code(i, s.loc), recordingname.MeetingCode(i.PublicAdminID, i.MeetingStartedAt, s.loc)
 }
 
 func recordingNotFound() error { return apperror.New(apperror.CodeNotFound, "Recording not found.") }
@@ -164,15 +213,19 @@ func (s *RecordingService) URL(ctx context.Context, p auth.Principal, id uuid.UU
 	if x.Status != RecordingCompleted || x.StorageKey == nil {
 		return PlaybackURL{}, apperror.New(apperror.CodeConflict, "This recording is not available for playback yet.")
 	}
-	exp := s.now().Add(s.ttl).Truncate(time.Second)
+	ttl := s.ttl
+	if download {
+		ttl = s.dlTTL
+	}
+	exp := s.now().Add(ttl).Truncate(time.Second)
 	ct := "application/octet-stream"
 	if x.ContentType != nil {
 		ct = *x.ContentType
 	}
 	// S3: a presigned URL for this one object (absolute, time-limited). Local
 	// storage has none, so the API streams the file through its own signed URL.
-	direct, err := s.d.Objects.DirectURL(ctx, *x.StorageKey, s.ttl, storage.URLOptions{
-		ContentType: ct, Download: download, Filename: "recording-" + id.String() + extFor(ct)})
+	direct, err := s.d.Objects.DirectURL(ctx, *x.StorageKey, ttl, storage.URLOptions{
+		ContentType: ct, Download: download, Filename: recordingname.DownloadName(NameInfo(x), s.loc, extFor(ct))})
 	switch {
 	case err == nil:
 		return PlaybackURL{Path: direct, ExpiresAt: exp}, nil
@@ -245,7 +298,7 @@ func (s *RecordingService) Content(ctx context.Context, id uuid.UUID, expRaw, si
 		ct = *x.ContentType
 	}
 	return &RecordingContent{Body: body, ContentType: ct, Size: x.SizeBytes, Download: download,
-		Filename: "recording-" + id.String() + extFor(ct), Modified: x.CreatedAt}, nil
+		Filename: recordingname.DownloadName(NameInfo(x), s.loc, extFor(ct)), Modified: x.CreatedAt}, nil
 }
 
 func extFor(contentType string) string {

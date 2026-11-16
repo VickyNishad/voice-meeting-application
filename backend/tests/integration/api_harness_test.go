@@ -54,7 +54,7 @@ func newTestApp(t *testing.T, mutate func(*config.Config)) *testApp {
 func newTestAppOn(t *testing.T, db *pgxpool.Pool, mutate func(*config.Config)) *testApp {
 	t.Helper()
 	env := map[string]string{
-		"APP_ENV": "local", "DATABASE_URL": os.Getenv("DATABASE_URL"), "REDIS_ADDR": os.Getenv("REDIS_ADDR"),
+		"APP_ENV": "dev", "DATABASE_URL": os.Getenv("DATABASE_URL"), "REDIS_ADDR": os.Getenv("REDIS_ADDR"),
 		"REDIS_PASSWORD": os.Getenv("REDIS_PASSWORD"), "REDIS_DB": os.Getenv("REDIS_DB"),
 		"REDIS_KEY_PREFIX": "vmtest:" + randHex(4) + ":",
 		"JWT_SIGNING_KEY":  "test-signing-key-0123456789abcdef0123456789",
@@ -62,7 +62,7 @@ func newTestAppOn(t *testing.T, db *pgxpool.Pool, mutate func(*config.Config)) *
 		"SMTP_FROM": "no-reply@test", "LOGIN_RATE_LIMIT": "1000", "LOGIN_IP_RATE_LIMIT": "100000",
 		"API_CORS_ALLOWED_ORIGINS": "http://admin.test", "ADMIN_REFRESH_COOKIE_SECURE": "true",
 		"LIVEKIT_URL": "ws://livekit.test", "LIVEKIT_API_KEY": "testkey", "LIVEKIT_API_SECRET": "test-livekit-secret-0123456789abcdef",
-		"STORAGE_LOCAL_ROOT": t.TempDir(),
+		"STORAGE_PROVIDER": "local", "LOCAL_RECORDING_PATH": t.TempDir(),
 	}
 	cfg, err := config.LoadFrom(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
 	requireNoErr(t, err)
@@ -72,7 +72,7 @@ func newTestAppOn(t *testing.T, db *pgxpool.Pool, mutate func(*config.Config)) *
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
 	t.Cleanup(func() { _ = rdb.Close() })
 
-	objs := testStorage(t, cfg.Storage.LocalRoot)
+	objs := testStorage(t, cfg.Storage.LocalPath)
 	mail := &mailer.Capture{}
 	logOut := io.Discard
 	if os.Getenv("VMTEST_LOG") == "1" {
@@ -81,7 +81,7 @@ func newTestAppOn(t *testing.T, db *pgxpool.Pool, mutate func(*config.Config)) *
 	log := slog.New(slog.NewTextHandler(logOut, nil))
 	lk := newFakeLiveKit()
 	a, err := app.New(cfg, db, rdb, log, app.Overrides{Mailer: mail, Objects: objs, Argon2Params: &fastArgon,
-		LiveKit: lk, Webhooks: lk, DisableGuard: true})
+		LiveKit: lk, Webhooks: lk, DisableGuard: true, DisableRecorder: true})
 	requireNoErr(t, err)
 	return &testApp{t: t, h: a.Handler, mail: mail, objects: objs, cfg: cfg, lk: lk, app: a,
 		ip: fmt.Sprintf("10.%d.%d.%d", seq.Add(1)%250, seq.Add(1)%250, seq.Add(1)%250+1)}

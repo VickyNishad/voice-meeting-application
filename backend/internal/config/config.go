@@ -13,19 +13,38 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // RECORDING_TIME_ZONE works without host tzdata
 
 	"voicemeetingplatform/backend/internal/domain/retention"
 )
 
-// Environment identifies the deployment environment.
+// Environment identifies the deployment environment. There are exactly three;
+// anything else (including the pre-2026-11-14 names local, development and
+// production) is rejected at startup.
 type Environment string
 
 const (
-	EnvLocal       Environment = "local"
-	EnvDevelopment Environment = "development"
-	EnvUAT         Environment = "uat"
-	EnvProduction  Environment = "production"
+	EnvDev  Environment = "dev"  // local development (Windows host or Docker)
+	EnvUAT  Environment = "uat"  // user acceptance testing (deployed)
+	EnvProd Environment = "prod" // production (deployed)
 )
+
+// Environments lists the valid values of APP_ENV.
+var Environments = []Environment{EnvDev, EnvUAT, EnvProd}
+
+// ParseEnvironment validates an APP_ENV value.
+func ParseEnvironment(s string) (Environment, error) {
+	switch e := Environment(strings.TrimSpace(s)); e {
+	case EnvDev, EnvUAT, EnvProd:
+		return e, nil
+	case "":
+		return "", errors.New("APP_ENV is required (dev|uat|prod)")
+	case "local", "development", "production":
+		return "", fmt.Errorf("APP_ENV %q is no longer supported; use dev, uat or prod", s)
+	default:
+		return "", fmt.Errorf("APP_ENV %q is invalid (dev|uat|prod)", s)
+	}
+}
 
 // Config is the fully validated application configuration.
 type Config struct {
@@ -72,6 +91,12 @@ type MeetingConfig struct {
 	ReconcileInterval time.Duration // LiveKit state vs. database
 	ConsentNotice     string        // placeholder until legal wording is approved (L-1)
 	GuardEnabled      bool          // in-room lease guard (ADR-0005 §4)
+	// RecordingEnabled starts the recorder with every meeting (default true;
+	// COMPLETE + per-PTT recordings). FFmpegPath mixes the captured audio.
+	RecordingEnabled bool
+	FFmpegPath       string
+	// RecordingTimeZone is used in readable recording names (default Asia/Kolkata).
+	RecordingTimeZone string
 	// AdminRefreshCookieSecure sets the Secure attribute (browsers accept Secure on http://localhost).
 	AdminRefreshCookieSecure bool
 }
@@ -107,14 +132,15 @@ type SMTPConfig struct {
 	Password string
 }
 
-// StorageConfig configures recording object storage. The driver follows
-// APP_ENV: local filesystem for local/development, S3 for uat/production.
+// StorageConfig configures recording object storage: local filesystem in dev,
+// AWS S3 in uat and prod (STORAGE_PROVIDER must match APP_ENV).
 type StorageConfig struct {
-	Driver    string // storage.DriverLocal | storage.DriverS3
-	LocalRoot string
+	Provider  string // storage.DriverLocal | storage.DriverS3 (STORAGE_PROVIDER)
+	LocalPath string // LOCAL_RECORDING_PATH (dev only)
 	S3        S3StorageConfig
-	// URLTTL is the lifetime of signed recording playback/download URLs.
-	URLTTL time.Duration
+	// Lifetimes of signed (local) or presigned (S3) recording URLs.
+	PlaybackURLTTL time.Duration
+	DownloadURLTTL time.Duration
 }
 
 type HTTPConfig struct {
@@ -133,9 +159,37 @@ type LogConfig struct {
 }
 
 type DatabaseConfig struct {
-	URL      string
-	MaxConns int32
-	MinConns int32
+	URL            string
+	MaxConns       int32
+	MinConns       int32
+	ConnectTimeout time.Duration
+	// ExpectedName, when set, must equal current_database() of the connected
+	// server (checked at startup). Required in uat and prod so an environment
+	// can never run against another environment's database.
+	ExpectedName string
+}
+
+// Redacted describes the database target without credentials, e.g.
+// "host=db.example.com db=meet" (safe to log).
+func (d DatabaseConfig) Redacted() string { return RedactDatabaseURL(d.URL) }
+
+// RedactDatabaseURL returns host and database name of a postgres URL, never
+// the user name or password.
+func RedactDatabaseURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "host=? db=?"
+	}
+	return fmt.Sprintf("host=%s db=%s", u.Hostname(), strings.TrimPrefix(u.Path, "/"))
+}
+
+// DatabaseName is the database name in a postgres URL ("" if none).
+func DatabaseName(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(u.Path, "/")
 }
 
 type RedisConfig struct {
@@ -143,7 +197,9 @@ type RedisConfig struct {
 	Password string
 	DB       int
 	// KeyPrefix namespaces every key the backend writes (rate limits, deny-list).
-	KeyPrefix string
+	KeyPrefix   string
+	TLS         bool          // REDIS_TLS: connect over TLS (managed Redis)
+	DialTimeout time.Duration // REDIS_DIAL_TIMEOUT
 }
 
 // Load reads configuration from the process environment.
@@ -158,9 +214,23 @@ type LookupFunc func(key string) (string, bool)
 // All validation problems are collected and reported together.
 func LoadFrom(lookup LookupFunc) (*Config, error) {
 	r := reader{lookup: lookup}
+	env, envErr := ParseEnvironment(r.str("APP_ENV", ""))
+	if envErr != nil {
+		r.fail(envErr.Error())
+	}
+	// Renamed settings fail loudly instead of being silently ignored.
+	r.renamed("STORAGE_DRIVER", "STORAGE_PROVIDER")
+	r.renamed("STORAGE_LOCAL_ROOT", "LOCAL_RECORDING_PATH")
+	r.renamed("STORAGE_S3_BUCKET", "S3_BUCKET")
+	r.renamed("STORAGE_S3_REGION", "AWS_REGION")
+	r.renamed("STORAGE_S3_PREFIX", "S3_PREFIX")
+	r.renamed("STORAGE_S3_KMS_KEY_ID", "S3_KMS_KEY_ID")
+	r.renamed("STORAGE_S3_ENDPOINT", "S3_ENDPOINT")
+	r.renamed("STORAGE_S3_FORCE_PATH_STYLE", "S3_FORCE_PATH_STYLE")
+	r.renamed("RECORDING_URL_TTL", "RECORDING_PLAYBACK_URL_TTL and RECORDING_DOWNLOAD_URL_TTL")
 
 	cfg := &Config{
-		Env: Environment(r.str("APP_ENV", "")),
+		Env: env,
 		HTTP: HTTPConfig{
 			Addr:               r.str("API_HTTP_ADDR", ":8080"),
 			CORSAllowedOrigins: r.list("API_CORS_ALLOWED_ORIGINS"),
@@ -175,15 +245,19 @@ func LoadFrom(lookup LookupFunc) (*Config, error) {
 			Format: strings.ToLower(r.str("LOG_FORMAT", "json")),
 		},
 		Database: DatabaseConfig{
-			URL:      r.required("DATABASE_URL"),
-			MaxConns: int32(r.intRange("DATABASE_MAX_CONNS", 20, 1, 1000)),
-			MinConns: int32(r.intRange("DATABASE_MIN_CONNS", 2, 0, 1000)),
+			URL:            r.required("DATABASE_URL"),
+			MaxConns:       int32(r.intRange("DATABASE_MAX_CONNS", 20, 1, 1000)),
+			MinConns:       int32(r.intRange("DATABASE_MIN_CONNS", 2, 0, 1000)),
+			ConnectTimeout: r.duration("DATABASE_CONNECT_TIMEOUT", 10*time.Second, time.Second, 2*time.Minute),
+			ExpectedName:   r.str("DATABASE_EXPECTED_NAME", ""),
 		},
 		Redis: RedisConfig{
-			Addr:      r.required("REDIS_ADDR"),
-			Password:  r.str("REDIS_PASSWORD", ""),
-			DB:        r.intRange("REDIS_DB", 1, 0, 15),
-			KeyPrefix: r.str("REDIS_KEY_PREFIX", "vm:"),
+			Addr:        r.required("REDIS_ADDR"),
+			Password:    r.str("REDIS_PASSWORD", ""),
+			DB:          r.intRange("REDIS_DB", 1, 0, 15),
+			KeyPrefix:   r.str("REDIS_KEY_PREFIX", "vm:"),
+			TLS:         r.boolean("REDIS_TLS", false),
+			DialTimeout: r.duration("REDIS_DIAL_TIMEOUT", 5*time.Second, time.Second, time.Minute),
 		},
 		Retention: retention.Limits{
 			MinDays: r.optionalInt("RETENTION_MIN_DAYS"),
@@ -214,17 +288,18 @@ func LoadFrom(lookup LookupFunc) (*Config, error) {
 			Password: r.str("SMTP_PASSWORD", ""),
 		},
 		Storage: StorageConfig{
-			Driver:    strings.ToLower(r.str("STORAGE_DRIVER", "")),
-			LocalRoot: r.str("STORAGE_LOCAL_ROOT", DefaultLocalRecordingRoot()),
+			Provider:  strings.ToLower(r.str("STORAGE_PROVIDER", "")),
+			LocalPath: r.str("LOCAL_RECORDING_PATH", ""),
 			S3: S3StorageConfig{
-				Bucket:       r.str("STORAGE_S3_BUCKET", ""),
-				Region:       firstNonEmpty(r.str("STORAGE_S3_REGION", ""), r.str("AWS_REGION", "")),
-				Prefix:       r.str("STORAGE_S3_PREFIX", ""),
-				KMSKeyID:     r.str("STORAGE_S3_KMS_KEY_ID", ""),
-				Endpoint:     r.str("STORAGE_S3_ENDPOINT", ""),
-				UsePathStyle: r.boolean("STORAGE_S3_FORCE_PATH_STYLE", false),
+				Bucket:       r.str("S3_BUCKET", ""),
+				Region:       r.str("AWS_REGION", ""),
+				Prefix:       r.str("S3_PREFIX", ""),
+				KMSKeyID:     r.str("S3_KMS_KEY_ID", ""),
+				Endpoint:     r.str("S3_ENDPOINT", ""),
+				UsePathStyle: r.boolean("S3_FORCE_PATH_STYLE", false),
 			},
-			URLTTL: r.duration("RECORDING_URL_TTL", 5*time.Minute, 30*time.Second, time.Hour),
+			PlaybackURLTTL: r.duration("RECORDING_PLAYBACK_URL_TTL", 5*time.Minute, 30*time.Second, time.Hour),
+			DownloadURLTTL: r.duration("RECORDING_DOWNLOAD_URL_TTL", 5*time.Minute, 30*time.Second, time.Hour),
 		},
 		LiveKit: LiveKitConfig{
 			URL:       r.required("LIVEKIT_URL"),
@@ -246,6 +321,9 @@ func LoadFrom(lookup LookupFunc) (*Config, error) {
 			ReconcileInterval:        r.duration("MEETING_RECONCILE_INTERVAL", 15*time.Second, time.Second, 10*time.Minute),
 			ConsentNotice:            r.str("RECORDING_CONSENT_NOTICE", ""),
 			GuardEnabled:             r.str("PTT_GUARD_ENABLED", "true") == "true",
+			RecordingEnabled:         r.boolean("RECORDING_ENABLED", true),
+			FFmpegPath:               r.str("FFMPEG_PATH", "ffmpeg"),
+			RecordingTimeZone:        r.str("RECORDING_TIME_ZONE", "Asia/Kolkata"),
 			AdminRefreshCookieSecure: r.str("ADMIN_REFRESH_COOKIE_SECURE", "true") == "true",
 		},
 	}
@@ -258,7 +336,11 @@ func LoadFrom(lookup LookupFunc) (*Config, error) {
 }
 
 // IsProduction reports whether strict production rules apply.
-func (c *Config) IsProduction() bool { return c.Env == EnvProduction }
+func (c *Config) IsProduction() bool { return c.Env == EnvProd }
+
+// IsDeployed reports whether this is a deployed environment (uat or prod):
+// S3 storage, a managed database and an explicit database identity check.
+func (c *Config) IsDeployed() bool { return c.Env == EnvUAT || c.Env == EnvProd }
 
 func (c *Config) validate(r *reader) {
 	if err := c.Retention.Validate(); err != nil {
@@ -271,10 +353,10 @@ func (c *Config) validate(r *reader) {
 		c.LiveKit.APIURL = strings.Replace(strings.Replace(c.LiveKit.URL, "wss://", "https://", 1), "ws://", "http://", 1)
 	}
 	if c.IsProduction() && !strings.HasPrefix(c.LiveKit.URL, "wss://") {
-		r.fail("LIVEKIT_URL must use wss:// in production")
+		r.fail("LIVEKIT_URL must use wss:// in prod")
 	}
 	if c.IsProduction() && !c.Meetings.AdminRefreshCookieSecure {
-		r.fail("ADMIN_REFRESH_COOKIE_SECURE must be true in production")
+		r.fail("ADMIN_REFRESH_COOKIE_SECURE must be true in prod")
 	}
 	for _, o := range c.HTTP.CORSAllowedOrigins {
 		if strings.Contains(o, "*") || o == "null" {
@@ -292,7 +374,7 @@ func (c *Config) validate(r *reader) {
 		if err != nil || pu.Host == "" || (pu.Scheme != "http" && pu.Scheme != "https") || pu.RawQuery != "" || pu.Fragment != "" {
 			r.fail(name + " must be an absolute http(s) URL without query or fragment")
 		} else if c.IsProduction() && pu.Scheme != "https" {
-			r.fail(name + " must use https in production")
+			r.fail(name + " must use https in prod")
 		}
 	}
 	c.validateStorage(r)
@@ -300,12 +382,9 @@ func (c *Config) validate(r *reader) {
 		r.fail("ACCESS_TOKEN_TTL must be shorter than ADMIN_REFRESH_TTL")
 	}
 
-	switch c.Env {
-	case EnvLocal, EnvDevelopment, EnvUAT, EnvProduction:
-	case "":
-		r.fail("APP_ENV is required (local|development|uat|production)")
-	default:
-		r.fail(fmt.Sprintf("APP_ENV %q is invalid (local|development|uat|production)", c.Env))
+	c.validateEnvironmentIsolation(r)
+	if _, err := time.LoadLocation(c.Meetings.RecordingTimeZone); err != nil {
+		r.fail(fmt.Sprintf("RECORDING_TIME_ZONE %q is not a known time zone (e.g. Asia/Kolkata, UTC)", c.Meetings.RecordingTimeZone))
 	}
 
 	switch c.Log.Level {
@@ -343,14 +422,6 @@ func (c *Config) validate(r *reader) {
 		}
 	}
 
-	if c.IsProduction() {
-		if c.Redis.Password == "" {
-			r.fail("REDIS_PASSWORD is required in production")
-		}
-		if strings.Contains(c.Database.URL, "sslmode=disable") {
-			r.fail("DATABASE_URL must not use sslmode=disable in production")
-		}
-	}
 }
 
 type reader struct {

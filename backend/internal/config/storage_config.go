@@ -3,117 +3,122 @@ package config
 import (
 	"fmt"
 	"net/url"
-	"runtime"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"voicemeetingplatform/backend/internal/storage"
 )
 
-// S3StorageConfig configures S3 recording storage (UAT and production).
+// S3StorageConfig configures S3 recording storage (uat and prod).
 //
 // Credentials are deliberately NOT configured here: the AWS SDK default chain
 // supplies them (IAM role on EC2/ECS/EKS, web identity, environment variables
 // AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, or a shared profile), so they never
 // live in application settings, source code or build artifacts.
 type S3StorageConfig struct {
-	Bucket       string // STORAGE_S3_BUCKET (required for s3)
-	Region       string // STORAGE_S3_REGION, else AWS_REGION (required for s3)
-	Prefix       string // STORAGE_S3_PREFIX, optional key prefix
-	KMSKeyID     string // STORAGE_S3_KMS_KEY_ID: SSE-KMS key; empty = SSE-S3 (AES256)
-	Endpoint     string // STORAGE_S3_ENDPOINT: S3-compatible endpoint (tests); empty = AWS
-	UsePathStyle bool   // STORAGE_S3_FORCE_PATH_STYLE
+	Bucket       string // S3_BUCKET (required for s3)
+	Region       string // AWS_REGION (required for s3)
+	Prefix       string // S3_PREFIX: required; must start with the environment name
+	KMSKeyID     string // S3_KMS_KEY_ID: SSE-KMS key; empty = SSE-S3 (AES256)
+	Endpoint     string // S3_ENDPOINT: S3-compatible endpoint (tests); empty = AWS
+	UsePathStyle bool   // S3_FORCE_PATH_STYLE
 }
 
-// windowsLocalRecordingRoot is the development default on Windows.
-const windowsLocalRecordingRoot = `D:\MeetingApplication\Recordings`
-
-// DefaultLocalRecordingRoot is the development recording directory when
-// STORAGE_LOCAL_ROOT is not set: D:\MeetingApplication\Recordings on Windows,
-// ./data/recordings elsewhere (containers set STORAGE_LOCAL_ROOT explicitly).
-func DefaultLocalRecordingRoot() string {
-	if runtime.GOOS == "windows" {
-		return windowsLocalRecordingRoot
+// RequiredStorageProvider returns the only recording storage provider an
+// environment may use: local filesystem in dev, AWS S3 in uat and prod.
+func RequiredStorageProvider(env Environment) string {
+	if env == EnvDev {
+		return storage.DriverLocal
 	}
-	return "./data/recordings"
+	return storage.DriverS3
 }
 
-// RequiredStorageDriver returns the storage driver an environment uses by
-// default and whether that choice is mandatory (no override allowed).
-func RequiredStorageDriver(env Environment) (driver string, mandatory bool) {
-	switch env {
-	case EnvUAT, EnvProduction:
-		return storage.DriverS3, true
-	default: // local, development
-		return storage.DriverLocal, false
-	}
-}
-
-// validateStorage selects the driver from APP_ENV and validates it. UAT and
-// production must use S3: local storage there is a startup error, never a
-// silent fallback.
+// validateStorage checks STORAGE_PROVIDER against APP_ENV. There is no
+// default and no fallback: a missing or mismatching provider is a startup error.
 func (c *Config) validateStorage(r *reader) {
 	s := &c.Storage
-	want, mandatory := RequiredStorageDriver(c.Env)
-	if s.Driver == "" {
-		s.Driver = want
+	if c.Env == "" {
+		return
 	}
-	switch s.Driver {
+	want := RequiredStorageProvider(c.Env)
+	switch s.Provider {
+	case "":
+		r.fail(fmt.Sprintf("STORAGE_PROVIDER is required (APP_ENV=%s uses %s)", c.Env, want))
+		return
 	case storage.DriverLocal, storage.DriverS3:
 	default:
-		r.fail(fmt.Sprintf("STORAGE_DRIVER %q is invalid (local|s3)", s.Driver))
+		r.fail(fmt.Sprintf("STORAGE_PROVIDER %q is invalid (local|s3)", s.Provider))
 		return
 	}
-	if mandatory && s.Driver != want {
-		r.fail(fmt.Sprintf("APP_ENV=%s requires S3 recording storage; STORAGE_DRIVER=%s is not allowed", c.Env, s.Driver))
+	if s.Provider != want {
+		r.fail(fmt.Sprintf("APP_ENV=%s requires STORAGE_PROVIDER=%s; %s is not allowed", c.Env, want, s.Provider))
 		return
 	}
-	switch s.Driver {
+
+	switch s.Provider {
 	case storage.DriverLocal:
-		if strings.TrimSpace(s.LocalRoot) == "" {
-			r.fail("STORAGE_LOCAL_ROOT must not be empty")
+		switch {
+		case strings.TrimSpace(s.LocalPath) == "":
+			r.fail("LOCAL_RECORDING_PATH is required for local recording storage")
+		case !isAbsPath(s.LocalPath):
+			r.fail(fmt.Sprintf("LOCAL_RECORDING_PATH %q must be an absolute path (e.g. /app/data/recordings or D:\\MeetingApplication\\Recordings)", s.LocalPath))
+		}
+		// S3 settings in dev are a configuration mistake (dev never uses S3).
+		for key, v := range map[string]string{"S3_BUCKET": s.S3.Bucket, "S3_PREFIX": s.S3.Prefix, "S3_ENDPOINT": s.S3.Endpoint} {
+			if v != "" {
+				r.fail(fmt.Sprintf("%s is set but APP_ENV=dev stores recordings locally; remove it", key))
+			}
 		}
 	case storage.DriverS3:
+		if s.LocalPath != "" {
+			r.fail(fmt.Sprintf("LOCAL_RECORDING_PATH must not be set when APP_ENV=%s (recordings go to S3)", c.Env))
+		}
 		if s.S3.Bucket == "" {
-			r.fail("STORAGE_S3_BUCKET is required for S3 recording storage")
+			r.fail("S3_BUCKET is required for S3 recording storage")
 		}
 		if s.S3.Region == "" {
-			r.fail("STORAGE_S3_REGION (or AWS_REGION) is required for S3 recording storage")
+			r.fail("AWS_REGION is required for S3 recording storage")
+		}
+		p := s.S3.Prefix
+		switch {
+		case p == "":
+			r.fail(fmt.Sprintf("S3_PREFIX is required (e.g. %s/recordings) so environments never share objects", c.Env))
+		case strings.Contains(p, "..") || strings.HasPrefix(p, "/"):
+			r.fail("S3_PREFIX must be a relative key prefix")
+		case p != string(c.Env) && !strings.HasPrefix(p, string(c.Env)+"/"):
+			r.fail(fmt.Sprintf("S3_PREFIX %q must start with %q (environment isolation)", p, string(c.Env)+"/"))
 		}
 		if s.S3.Endpoint != "" {
 			u, err := url.Parse(s.S3.Endpoint)
 			switch {
 			case err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
-				r.fail("STORAGE_S3_ENDPOINT must be an http(s) URL")
+				r.fail("S3_ENDPOINT must be an http(s) URL")
 			case c.IsProduction() && u.Scheme != "https":
-				r.fail("STORAGE_S3_ENDPOINT must use https in production")
+				r.fail("S3_ENDPOINT must use https in prod")
 			}
 		}
-		if strings.Contains(s.S3.Prefix, "..") || strings.HasPrefix(s.S3.Prefix, "/") {
-			r.fail("STORAGE_S3_PREFIX must be a relative key prefix")
-		}
 	}
+}
+
+// isAbsPath accepts container paths (/app/...) and Windows paths (D:\... or D:/...).
+func isAbsPath(p string) bool {
+	if strings.HasPrefix(p, "/") || filepath.IsAbs(p) {
+		return true
+	}
+	return len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
 }
 
 // StorageConfig converts the settings for storage.New.
 func (s StorageConfig) StorageConfig() storage.Config {
 	return storage.Config{
-		Driver:    s.Driver,
-		LocalRoot: s.LocalRoot,
+		Driver:    s.Provider,
+		LocalRoot: s.LocalPath,
 		S3: storage.S3Config{
 			Bucket: s.S3.Bucket, Region: s.S3.Region, Prefix: s.S3.Prefix, KMSKeyID: s.S3.KMSKeyID,
 			Endpoint: s.S3.Endpoint, UsePathStyle: s.S3.UsePathStyle,
 		},
 	}
-}
-
-func firstNonEmpty(vs ...string) string {
-	for _, v := range vs {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func (r *reader) boolean(key string, def bool) bool {

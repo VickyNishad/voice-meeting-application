@@ -433,8 +433,8 @@ class _RecordingTable extends ConsumerWidget {
 
   static const _ptt = [
     _Col('User', 24),
-    _Col('Segment', 12, minWidth: 900),
-    _Col('Meeting', 12, minWidth: 780),
+    _Col('Recording ID', 19, minWidth: 900),
+    _Col('Meeting', 16, minWidth: 780),
     _Col('Date & time', 17),
     _Col('Duration', 9),
     _Col('Size', 9, minWidth: 980),
@@ -474,7 +474,7 @@ class _RecordingTable extends ConsumerWidget {
                             ),
                           ),
                         ),
-                    const SizedBox(width: 100),
+                    const SizedBox(width: 148),
                   ],
                 ),
               ),
@@ -534,7 +534,7 @@ class _RecordingListItemState extends ConsumerState<RecordingListItem> {
     final cells = it.kind == RecordingKind.complete
         ? <Widget>[
             _Primary(
-              title: 'Meeting ${_shortId(it.meetingId)}',
+              title: it.meetingCode ?? 'Meeting ${_shortId(it.meetingId)}',
               subtitle: 'Complete recording',
               icon: Icons.graphic_eq_rounded,
             ),
@@ -554,8 +554,8 @@ class _RecordingListItemState extends ConsumerState<RecordingListItem> {
                 ),
               ],
             ),
-            _Text(_shortId(it.pttSegmentId ?? it.id), mono: true),
-            _Text(_shortId(it.meetingId), mono: true),
+            _Text(it.code ?? _shortId(it.pttSegmentId ?? it.id), mono: true),
+            _Text(it.meetingCode ?? _shortId(it.meetingId), mono: true),
             _DateCell(it.when),
             _Text(formatClock(it.duration), mono: true),
             _Text(formatBytes(it.sizeBytes)),
@@ -595,11 +595,12 @@ class _RecordingListItemState extends ConsumerState<RecordingListItem> {
             for (var i = 0; i < cells.length; i++)
               if (widget.shown[i]) Expanded(flex: widget.flexes[i], child: cells[i]),
             SizedBox(
-              width: 100,
+              width: 148,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   RecordingDownloadAction(item: it),
+                  RecordingDeleteAction(item: it),
                   IconButton(
                     key: Key('details-${it.id}'),
                     tooltip: 'Recording details',
@@ -759,6 +760,54 @@ class RecordingDownloadAction extends ConsumerWidget {
       icon: const Icon(Icons.download_rounded, size: 19),
       onPressed: ok ? go : null,
     );
+  }
+}
+
+/// Delete button for a recording row (Admin and Super Admin only: the provider
+/// is null where deleting is not offered, and the backend enforces the role).
+/// Disabled while the recording is still being produced.
+class RecordingDeleteAction extends ConsumerWidget {
+  const RecordingDeleteAction({super.key, required this.item});
+  final RecordingItem item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final onDelete = ref.watch(recordingDeleteProvider);
+    if (onDelete == null) return const SizedBox.shrink();
+    final busy = item.status == RecordingStatus.processing || item.status == RecordingStatus.pending;
+    return IconButton(
+      key: Key('delete-${item.id}'),
+      tooltip: busy ? 'Available when processing has finished' : 'Delete recording',
+      icon: const Icon(Icons.delete_outline_rounded, size: 19),
+      color: MeetingColors.live,
+      onPressed: busy ? null : () => deleteRecordingWithConfirmation(context, onDelete, item),
+    );
+  }
+}
+
+/// Asks for confirmation, deletes, and reports the outcome. Returns true when
+/// the recording was deleted.
+Future<bool> deleteRecordingWithConfirmation(BuildContext context, RecordingDelete onDelete, RecordingItem item) async {
+  final who = item.kind == RecordingKind.ptt
+      ? 'the PTT recording of ${item.userDisplayName ?? 'this User'}'
+      : 'the complete recording of this meeting';
+  final ok = await confirm(
+    context,
+    title: 'Delete this recording?',
+    message: 'This permanently deletes $who from the server for everyone who can access it, '
+        'including the audio file. This cannot be undone.',
+    confirmLabel: 'Delete',
+    destructive: true,
+  );
+  if (!ok || !context.mounted) return false;
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await onDelete(item);
+    messenger.showSnackBar(const SnackBar(content: Text('Recording deleted.')));
+    return true;
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(errorMessage(e))));
+    return false;
   }
 }
 

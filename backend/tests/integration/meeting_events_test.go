@@ -30,7 +30,7 @@ func eventsServer(t *testing.T, a *testApp, ping time.Duration) *httptest.Server
 	t.Cleanup(func() { _ = rdb.Close() })
 	inst, err := app.New(a.cfg, testDB, rdb, slog.New(slog.NewTextHandler(io.Discard, nil)), app.Overrides{
 		Mailer: &mailer.Capture{}, Objects: a.objects, Argon2Params: &fastArgon, LiveKit: a.lk, Webhooks: a.lk,
-		DisableGuard: true, EventsPingInterval: ping})
+		DisableGuard: true, DisableRecorder: true, EventsPingInterval: ping})
 	requireNoErr(t, err)
 	srv := httptest.NewUnstartedServer(inst.Handler)
 	srv.Config.ReadTimeout, srv.Config.WriteTimeout = a.cfg.HTTP.ReadTimeout, a.cfg.HTTP.WriteTimeout

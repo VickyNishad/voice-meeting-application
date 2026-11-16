@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/meeting/meeting_presence.dart';
 import '../platform/background_keeper.dart';
+import '../di/providers.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_controller.dart';
@@ -26,6 +27,18 @@ class App extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.fromTokens(ref.watch(vmTokensProvider)),
       routerConfig: ref.watch(routerProvider),
+      // Environment identification: a small DEV/UAT corner badge (none in prod).
+      builder: (context, child) {
+        final badge = ref.watch(appConfigProvider).badge;
+        final content = child ?? const SizedBox.shrink();
+        if (badge == null) return content;
+        return Banner(
+          message: badge,
+          location: BannerLocation.bottomStart, // top-right holds the theme picker
+          color: badge == 'UAT' ? const Color(0xCCB45309) : const Color(0xCC0E7490),
+          child: content,
+        );
+      },
     );
   }
 }

@@ -1,0 +1,39 @@
+<#
+.SYNOPSIS
+  Builds (or runs) the User App for DEV.
+    -Target web          config/dev.json                   -> user-app\build\web-dev
+    -Target apk          config/dev-android-emulator.json  -> debug APK for the Android emulator
+    -Target apk-device   config/dev-device.local.json      -> debug APK for a phone on the LAN
+                         (copy dev-android-emulator.json to dev-device.local.json, set the PC's LAN IP)
+  DEV only: UAT/PROD builds use scripts/<env>/build.sh. The APK is never installed automatically.
+.EXAMPLE
+  .\scripts\dev\build-user-app.ps1 -Target apk
+  .\scripts\dev\build-user-app.ps1 -Target web -Run      # http://localhost:58200
+#>
+param([ValidateSet('web', 'apk', 'apk-device')][string]$Target = 'web', [switch]$Run)
+. "$PSScriptRoot\_common.ps1"
+Assert-Command flutter
+$null = Assert-DevEnvironment
+
+$configFile = switch ($Target) {
+    'web' { 'config/dev.json' }
+    'apk' { 'config/dev-android-emulator.json' }
+    'apk-device' { 'config/dev-device.local.json' }
+}
+Push-Location (Join-Path $RepoRoot 'user-app')
+try {
+    if (-not (Test-Path $configFile)) { throw "$configFile not found (see user-app/config/README.md)" }
+    $cfg = Get-Content $configFile -Raw | ConvertFrom-Json
+    if ($cfg.APP_ENV -ne 'dev') { throw "$configFile must have APP_ENV=dev" }
+    & flutter pub get; if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed' }
+    if ($Target -eq 'web') {
+        if ($Run) { & flutter run -d chrome --web-port 58200 "--dart-define-from-file=$configFile"; return }
+        & flutter build web --release "--dart-define-from-file=$configFile" -o build/web-dev
+        if ($LASTEXITCODE -ne 0) { throw 'flutter build web failed' }
+        Write-Host "Built user-app\build\web-dev (API $($cfg.API_BASE_URL))" -ForegroundColor Green
+    } else {
+        & flutter build apk --debug "--dart-define-from-file=$configFile"
+        if ($LASTEXITCODE -ne 0) { throw 'flutter build apk failed' }
+        Write-Host "Built user-app\build\app\outputs\flutter-apk\app-debug.apk (API $($cfg.API_BASE_URL)); not installed." -ForegroundColor Green
+    }
+} finally { Pop-Location }

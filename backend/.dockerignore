@@ -5,3 +5,5 @@ tests/
 *.out
 .env
 .env.*
+data/
+*.dump

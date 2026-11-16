@@ -26,8 +26,8 @@ import (
 
 func loadConfig(t *testing.T) *config.Config {
 	t.Helper()
-	if err := config.LoadDotEnv("../../../.env"); err != nil {
-		t.Fatalf("load .env: %v", err)
+	if err := config.LoadDotEnv("../../../.env.dev"); err != nil {
+		t.Fatalf("load .env.dev: %v", err)
 	}
 	cfg, err := config.Load()
 	if err != nil {

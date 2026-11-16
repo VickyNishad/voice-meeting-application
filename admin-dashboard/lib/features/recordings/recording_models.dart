@@ -51,6 +51,9 @@ class RecordingItem {
     this.startedAt,
     this.endedAt,
     this.participantCount,
+    this.failureReason,
+    this.code,
+    this.meetingCode,
   });
 
   final String id;
@@ -78,6 +81,15 @@ class RecordingItem {
 
   /// COMPLETE only. [needs backend] — not in the `Recording` schema.
   final int? participantCount;
+
+  /// FAILED only: why the recording could not be produced (from the backend).
+  final String? failureReason;
+
+  /// Readable recording identifier from the backend, e.g. PTT-USR100001-20261116-143205.
+  final String? code;
+
+  /// Readable meeting identifier, e.g. MTG-ADM100001-20261116-1430.
+  final String? meetingCode;
 
   Duration? get duration => durationMs == null ? null : Duration(milliseconds: durationMs!);
 

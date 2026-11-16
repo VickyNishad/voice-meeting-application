@@ -7,6 +7,7 @@ import '../../core/logging/log.dart';
 import '../../core/models/models.dart';
 import '../../platform/user_activation.dart';
 import 'host_speaking.dart';
+import 'voice_quality.dart';
 
 /// Events the meeting logic cares about.
 sealed class TransportEvent {
@@ -143,7 +144,8 @@ class LiveKitTransport implements VoiceTransport {
 
     // TALK: never subscribe (Users must not hear each other); publish only when granted.
     // Its speaker info is deliberately ignored: it contains other Users and this User.
-    final talk = Room(roomOptions: const RoomOptions(adaptiveStream: false, dynacast: false));
+    // Natural-voice microphone settings (voice_quality.dart).
+    final talk = Room(roomOptions: voiceRoomOptions);
     _talk = talk;
     _talkEvents = talk.createListener()
       ..on<ParticipantPermissionsUpdatedEvent>((e) {
@@ -230,7 +232,7 @@ class LiveKitTransport implements VoiceTransport {
   @override
   Future<bool> prepareMicrophone() async {
     try {
-      final track = await LocalAudioTrack.create();
+      final track = await LocalAudioTrack.create(naturalVoiceCapture);
       await track.stop();
       return true;
     } catch (_) {

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart';
 
 import 'meetings_repository.dart';
+import 'voice_quality.dart';
 
 /// Audio events the Host console reacts to.
 sealed class HostAudioEvent {
@@ -44,7 +45,8 @@ class LiveKitHostAudio implements HostAudio {
 
   @override
   Future<void> connect(HostConnection c) async {
-    final listen = Room(roomOptions: const RoomOptions(adaptiveStream: false, dynacast: false));
+    // LISTEN: the Host publishes here, with natural-voice microphone settings.
+    final listen = Room(roomOptions: voiceRoomOptions);
     _listen = listen;
     _listenEvents = listen.createListener()..on<RoomDisconnectedEvent>((_) => _gone());
     await listen.connect(c.listen.url, c.listen.token, connectOptions: const ConnectOptions(autoSubscribe: false));

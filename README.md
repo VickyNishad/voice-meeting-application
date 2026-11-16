@@ -9,28 +9,30 @@ PTT recordings.
 | Backend API | [`backend/`](backend/) | Go, PostgreSQL (pgx), Redis, LiveKit |
 | Admin Dashboard | [`admin-dashboard/`](admin-dashboard/) | Flutter Web, Riverpod, GoRouter |
 | User App | [`user-app/`](user-app/) | Flutter Android / iOS / Web |
-| Infrastructure | [`docker-compose.yml`](docker-compose.yml), [`infra/`](infra/) | Docker, LiveKit, Egress, Nginx |
+| Deployment | [`deploy/`](deploy/) (dev, uat, prod), [`scripts/`](scripts/), [`infra/`](infra/) | Docker Compose, LiveKit, Egress |
 
 ## Status
 
-Phase 3 (backend core) — authentication, Admin/User management, retention policies, access links
-and audit logging are implemented and tested. **Meetings, LiveKit integration, recordings,
-notifications and both Flutter UIs are not implemented yet.** Audio isolation has PoC evidence only
-(see [E9](docs/poc/e9-audio-routing-results.md)). Capacity (300 Users) is a design target and has **not**
-been validated.
+Backend, Admin Dashboard and User App are implemented and covered by automated tests on DEV.
+Three environments exist: **dev** (this PC, recordings in `D:\MeetingApplication\Recordings`),
+**uat** and **prod** (AWS S3 recordings; prepared, not yet deployed). Open blockers: real-device
+testing, Firebase push, the recording pipeline and the legal consent text. See
+[docs/status/OPEN_BLOCKERS.md](docs/status/OPEN_BLOCKERS.md). Capacity (300 Users) is a design
+target and has **not** been validated.
 
-## Quick start
+## Quick start (DEV, Windows)
 
-```bash
-cp .env.example .env          # then replace CHANGE_ME values
-docker compose up -d
-cd backend
-go run ./cmd/migrate --env-file ../.env up
-go run ./cmd/bootstrap --env-file ../.env --username platform.superadmin --display-name "Platform Owner" --email you@example.test  # emails a set-password link
-go run ./cmd/api --env-file ../.env
+```powershell
+Copy-Item .env.dev.example .env.dev      # then replace CHANGE_ME values
+.\scripts\dev\start.ps1                  # Redis, LiveKit, backend -> http://localhost:58080
+.\scripts\dev\migrate.ps1 up             # DEV database only
+.\scripts\dev\build-admin.ps1 -Run       # Admin Dashboard -> http://localhost:58100
+.\scripts\dev\build-user-app.ps1 -Target web -Run   # User App -> http://localhost:58200
 ```
 
-Full guide: [docs/setup/local-development.md](docs/setup/local-development.md)
+- Environments: [docs/environment/ENVIRONMENT_SETUP.md](docs/environment/ENVIRONMENT_SETUP.md)
+- UAT/PROD deployment: [docs/deployment/DEPLOYMENT.md](docs/deployment/DEPLOYMENT.md) · [Docker guide](docs/deployment/DOCKER_GUIDE.md)
+- Repository layout: [docs/architecture/PROJECT_STRUCTURE.md](docs/architecture/PROJECT_STRUCTURE.md)
 
 ## Documentation
 
@@ -54,4 +56,7 @@ Full guide: [docs/setup/local-development.md](docs/setup/local-development.md)
 - [Recording design and PoC plan](docs/architecture/05-recording-design-and-poc-plan.md)
 - [Business rules register](docs/requirements/business-rules.md)
 - [API contract (OpenAPI 3.1)](backend/api/openapi.yaml)
-- [Local development setup](docs/setup/local-development.md)
+- [Environment setup (DEV/UAT/PROD)](docs/environment/ENVIRONMENT_SETUP.md)
+- [ADR-0007: Passwords, sign-in IDs, Indian mobiles](docs/adr/0007-short-passwords-alnum-ids-indian-mobiles.md)
+- [Open blockers](docs/status/OPEN_BLOCKERS.md)
+- [Local development setup (older, Phase 3)](docs/setup/local-development.md)

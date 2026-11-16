@@ -1,0 +1,165 @@
+# VoiceMeetingPlatform — DEV (local Windows development).
+#
+# Always run through scripts/dev/*.ps1, or with the dev env file explicitly:
+#   docker compose -f deploy/dev/docker-compose.yml --env-file .env.dev up -d               # redis + livekit
+#   docker compose -f deploy/dev/docker-compose.yml --env-file .env.dev --profile app up -d --build   # + backend
+#   docker compose -f deploy/dev/docker-compose.yml --env-file .env.dev --profile recording up -d     # + egress
+#
+# PostgreSQL is the DEV cloud database (DATABASE_URL in .env.dev); no local database runs.
+# Recordings are stored on this PC in D:\MeetingApplication\Recordings (bind mount below).
+# Mail goes through the configured SMTP server (no Mailpit).
+# All published ports are bound to 127.0.0.1 except LiveKit (devices on the LAN must reach it).
+
+# Same project name as before, so the existing Redis volume (voicemeeting_redis-data) is reused.
+name: voicemeeting
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - /usr/local/etc/redis/redis.conf
+      - --requirepass
+      - ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.dev}
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-56380}:6379"
+    volumes:
+      - ../../infra/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: ["--node-ip", "${LIVEKIT_NODE_IP:-127.0.0.1}"]
+    environment:
+      # Inline config so the API secret never lands in a committed file.
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          # Same port inside and outside the container: LiveKit advertises these ports in
+          # ICE candidates, so they must equal the published host ports.
+          tcp_port: ${LIVEKIT_RTC_TCP_HOST_PORT:-57881}
+          udp_port: ${LIVEKIT_RTC_UDP_HOST_PORT:-57882}
+          use_external_ip: false
+        redis:
+          address: redis:6379
+          password: ${REDIS_PASSWORD}
+          db: 0
+        keys:
+          ${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY in .env.dev}: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in .env.dev}
+        # Signed webhooks to the backend (ADR-0005 §4); fail harmlessly while the backend is down.
+        webhook:
+          api_key: ${LIVEKIT_API_KEY}
+          urls:
+            - http://backend:8080/api/v1/webhooks/livekit
+        room:
+          auto_create: false
+        logging:
+          level: info
+    ports:
+      - "${LIVEKIT_HTTP_HOST_PORT:-57880}:7880"
+      - "${LIVEKIT_RTC_TCP_HOST_PORT:-57881}:${LIVEKIT_RTC_TCP_HOST_PORT:-57881}"
+      - "${LIVEKIT_RTC_UDP_HOST_PORT:-57882}:${LIVEKIT_RTC_UDP_HOST_PORT:-57882}/udp"
+
+  # Recording pipeline (Phase 7, not implemented yet): LiveKit Egress. Heavy (~2-4 GB RAM).
+  egress:
+    image: livekit/egress:v1.15.0
+    profiles: ["recording"]
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      EGRESS_CONFIG_BODY: |
+        log_level: info
+        api_key: ${LIVEKIT_API_KEY}
+        api_secret: ${LIVEKIT_API_SECRET}
+        ws_url: ws://livekit:7880
+        insecure: true
+        redis:
+          address: redis:6379
+          password: ${REDIS_PASSWORD}
+          db: 0
+        health_port: 9090
+    volumes:
+      # Egress output lands in the same DEV recording directory as the backend's files.
+      - ${DEV_RECORDING_HOST_DIR:-D:/MeetingApplication/Recordings}:/out
+
+  # Benchmark-only SFU used by the PoC capacity benchmark (docs/poc/capacity-benchmark.md).
+  livekit-bench:
+    image: livekit/livekit-server:v1.13.11
+    profiles: ["bench"]
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          port_range_start: 50000
+          port_range_end: 60000
+          use_external_ip: false
+        keys:
+          ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+        prometheus_port: 6789
+        room:
+          auto_create: false
+        logging:
+          level: warn
+
+  backend:
+    profiles: ["app"]
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    image: voicemeeting-backend:dev
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file: ../../.env.dev
+    environment:
+      APP_ENV: dev
+      # Container-network values (the env file holds host-oriented ones for native runs).
+      API_HTTP_ADDR: ":8080"
+      REDIS_ADDR: redis:6379
+      # Clients receive LIVEKIT_URL from .env.dev; the backend itself uses the container network.
+      LIVEKIT_API_URL: http://livekit:7880
+      STORAGE_PROVIDER: local
+      LOCAL_RECORDING_PATH: /app/data/recordings
+      LOG_FORMAT: json
+    volumes:
+      # DEV recordings live on this PC: D:\MeetingApplication\Recordings <-> /app/data/recordings.
+      - ${DEV_RECORDING_HOST_DIR:-D:/MeetingApplication/Recordings}:/app/data/recordings
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-58080}:8080"
+
+  # One-off migration runner (never started automatically):
+  #   docker compose -f deploy/dev/docker-compose.yml --env-file .env.dev run --rm migrate up
+  migrate:
+    profiles: ["migrate"]
+    image: voicemeeting-backend:dev
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    env_file: ../../.env.dev
+    environment:
+      APP_ENV: dev
+    entrypoint: ["/app/migrate", "--env", "dev"]
+    command: ["version"]
+
+volumes:
+  redis-data:

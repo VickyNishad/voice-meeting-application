@@ -58,8 +58,8 @@ func TestMeetingRooms_JoinRecreatesMissingRooms(t *testing.T) {
 	f.a.lk.mu.Unlock()
 	var maxP int
 	requireNoErr(t, testDB.QueryRow(ctx(t), `SELECT max_participants FROM meetings WHERE id=$1`, f.meetingID).Scan(&maxP))
-	if capL != maxP+2 || capT != maxP+2 {
-		t.Fatalf("recreated capacity %d/%d, want %d", capL, capT, maxP+2)
+	if capL != maxP+3 || capT != maxP+3 {
+		t.Fatalf("recreated capacity %d/%d, want %d", capL, capT, maxP+3) // Users + Host, guard, recorder
 	}
 	// User permissions are unchanged: no publish in either token.
 	if videoGrant(t, r.str("talk", "token"))["canPublish"] == true || videoGrant(t, r.str("listen", "token"))["canPublish"] == true {

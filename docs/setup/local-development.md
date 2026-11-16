@@ -1,3 +1,5 @@
+> **Superseded for environment setup (2026-11-14):** see [docs/environment/ENVIRONMENT_SETUP.md](../environment/ENVIRONMENT_SETUP.md). Commands below that use `.env`, `APP_ENV=local` or the root `docker-compose.yml` are historical.
+
 # Local development setup
 
 Tested on Windows 11 with Docker Desktop. All commands run from the repository root unless noted.

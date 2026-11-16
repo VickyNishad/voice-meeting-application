@@ -566,7 +566,7 @@ func TestAPI_PermanentDeletionAnonymisesAndDeletesPTTRecordingsOnly(t *testing.T
 	if pttStatus != "DELETED" || reason != "USER_DELETION" || !storageDeleted {
 		t.Fatalf("PTT recording not deleted: %s %s %v", pttStatus, reason, storageDeleted)
 	}
-	if _, err := os.Stat(filepath.Join(a.cfg.Storage.LocalRoot, filepath.FromSlash(pttKey))); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(a.cfg.Storage.LocalPath, filepath.FromSlash(pttKey))); !os.IsNotExist(err) {
 		t.Fatal("PTT audio object still exists")
 	}
 	var completeStatus string

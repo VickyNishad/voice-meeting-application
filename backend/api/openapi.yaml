@@ -2179,6 +2179,20 @@ components:
           type: [string, "null"]
           format: uuid
           description: PTT only — the server-authorised PTT segment (lease) this recording covers.
+        failureReason:
+          type: [string, "null"]
+          description: FAILED only — why the recording could not be produced (user-facing text).
+        code:
+          type: string
+          description: >-
+            Readable recording identifier in RECORDING_TIME_ZONE. PTT: PTT-<User ID>-<yyyyMMdd-HHmmss>
+            (when the User started talking), e.g. PTT-USR100001-20261116-143205. COMPLETE: the meeting
+            code. Also used in the stored file name and the download file name.
+          examples: [PTT-USR100001-20261116-143205]
+        meetingCode:
+          type: string
+          description: Readable meeting identifier MTG-<Admin User ID>-<yyyyMMdd-HHmm> (meeting start).
+          examples: [MTG-ADM100001-20261116-1430]
 
     # ---- notifications
     Notification:

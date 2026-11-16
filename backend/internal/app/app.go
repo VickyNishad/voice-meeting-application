@@ -21,6 +21,8 @@ import (
 	"voicemeetingplatform/backend/internal/livekit"
 	"voicemeetingplatform/backend/internal/mailer"
 	"voicemeetingplatform/backend/internal/realtime"
+	"voicemeetingplatform/backend/internal/recorder"
+	"voicemeetingplatform/backend/internal/recordingname"
 	"voicemeetingplatform/backend/internal/redisclient"
 	"voicemeetingplatform/backend/internal/repository"
 	"voicemeetingplatform/backend/internal/server"
@@ -39,6 +41,8 @@ type Overrides struct {
 	Webhooks handler.WebhookVerifier
 	// DisableGuard skips the in-room lease guard (tests without a real SFU).
 	DisableGuard bool
+	// DisableRecorder skips the meeting recorder (tests without a real SFU).
+	DisableRecorder bool
 	// EventsPingInterval overrides the meeting event stream ping (and session
 	// re-check) interval; zero uses the default (25 s).
 	EventsPingInterval time.Duration
@@ -52,6 +56,7 @@ type App struct {
 	Services *service.Services
 	Handler  http.Handler
 	guard    *guard.Manager
+	recorder *recorder.Manager
 	events   *realtime.Broker
 	cfg      *config.Config
 	log      *slog.Logger
@@ -74,12 +79,12 @@ func New(cfg *config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.Lo
 	}
 	objs := o.Objects
 	if objs == nil {
-		// Driver comes from APP_ENV (config); no fallback between drivers.
+		// Provider is validated against APP_ENV (config); no fallback between providers.
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		objs, err = storage.New(ctx, cfg.Storage.StorageConfig())
 		cancel()
 		if err != nil {
-			return nil, fmt.Errorf("recording storage (%s): %w", cfg.Storage.Driver, err)
+			return nil, fmt.Errorf("recording storage (%s): %w", cfg.Storage.Provider, err)
 		}
 		log.Info("recording storage ready", slog.String("driver", objs.Name()))
 	}
@@ -131,7 +136,9 @@ func New(cfg *config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.Lo
 	meetings := service.NewMeetingService(deps, rooms, minter, pttSvc, service.MeetingSettings{
 		MaxParticipants: cfg.Meetings.MaxParticipants, TokenTTL: cfg.LiveKit.TokenTTL, ConsentNotice: cfg.Meetings.ConsentNotice})
 	svc.Meetings, svc.PTT = meetings, pttSvc
-	recordings := service.NewRecordingService(deps, []byte(cfg.Auth.JWTSigningKey), cfg.Storage.URLTTL)
+	nameZone := recordingname.Location(cfg.Meetings.RecordingTimeZone)
+	recordings := service.NewRecordingService(deps, []byte(cfg.Auth.JWTSigningKey), cfg.Storage.PlaybackURLTTL, cfg.Storage.DownloadURLTTL).
+		WithTimeZone(nameZone)
 	svc.Recordings = recordings
 	deps.SessionsClosed = meetings.DisconnectSessions
 	// Meeting event stream (SSE): lifecycle hooks publish on Redis Pub/Sub; every
@@ -153,6 +160,25 @@ func New(cfg *config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.Lo
 		hooksStarted = func(m *repository.Meeting) { gm.Start(m); notifier.Started(m) }
 		hooksEnded = func(id uuid.UUID) { gm.Stop(id); notifier.Ended(id) }
 		rejoin = gm.Rejoin
+	}
+	// Recording starts automatically with every meeting (no consent prompt or
+	// button); the informational RECORDING_CONSENT_NOTICE is still shown.
+	var rm *recorder.Manager
+	if cfg.Meetings.RecordingEnabled && !o.DisableRecorder {
+		mixer := recorder.Mixer{FFmpeg: cfg.Meetings.FFmpegPath}
+		if err := mixer.Available(); err != nil {
+			return nil, err
+		}
+		rm = recorder.New(guardMinter(minter), deps.Store, objs, mixer, recorder.Settings{Location: nameZone}, log)
+		prevStarted, prevEnded, prevRejoin := hooksStarted, hooksEnded, rejoin
+		hooksStarted = func(m *repository.Meeting) { rm.Start(m); prevStarted(m) }
+		hooksEnded = func(id uuid.UUID) { rm.Stop(id); prevEnded(id) }
+		rejoin = func(m *repository.Meeting) {
+			rm.Rejoin(m)
+			if prevRejoin != nil {
+				prevRejoin(m)
+			}
+		}
 	}
 	meetings.Hooks = service.MeetingHooks{Started: hooksStarted, Ended: hooksEnded, RoomsRecreated: rejoin}
 	events := &handler.MeetingEvents{
@@ -180,7 +206,7 @@ func New(cfg *config.Config, pool *pgxpool.Pool, rdb *redis.Client, log *slog.Lo
 		Recordings:         &handler.Recordings{API: api, R: recordings},
 		Events:             events,
 	})
-	return &App{Services: svc, Handler: h, guard: gm, events: broker, cfg: cfg, log: log}, nil
+	return &App{Services: svc, Handler: h, guard: gm, recorder: rm, events: broker, cfg: cfg, log: log}, nil
 }
 
 // Run starts the background workers until ctx is cancelled:
@@ -199,6 +225,17 @@ func (a *App) Run(ctx context.Context) {
 		for _, mt := range live {
 			p.RegisterTalkRoom(ctx, mt.TalkRoom)
 		}
+	}
+	if a.recorder != nil {
+		// Meetings already LIVE at startup are recorded from now on.
+		if live, err := a.Services.Meetings.LiveMeetings(ctx); err == nil {
+			for _, mt := range live {
+				a.recorder.Start(mt)
+			}
+		}
+		recDone := make(chan struct{})
+		go func() { a.recorder.Run(ctx); close(recDone) }()
+		defer func() { <-recDone }()
 	}
 	if a.guard != nil {
 		if live, err := a.Services.Meetings.LiveMeetings(ctx); err == nil {

@@ -14,6 +14,7 @@ import (
 
 	"voicemeetingplatform/backend/internal/app"
 	"voicemeetingplatform/backend/internal/config"
+	"voicemeetingplatform/backend/internal/database"
 	"voicemeetingplatform/backend/internal/mailer"
 	"voicemeetingplatform/backend/internal/storage"
 	"voicemeetingplatform/backend/internal/storage/s3test"
@@ -34,11 +35,20 @@ func startApp(t *testing.T, env string, extra map[string]string) (*app.App, erro
 		"LIVEKIT_URL": "wss://livekit.test", "LIVEKIT_API_KEY": "testkey",
 		"LIVEKIT_API_SECRET": "test-livekit-secret-0123456789abcdef",
 	}
-	if env == "production" {
-		// Production rules: TLS database, Redis password (not used for a connection here).
+	if env == "dev" {
+		vals["STORAGE_PROVIDER"] = "local"
+	} else {
+		// Deployed-environment rules: S3, TLS database with its expected name,
+		// Redis password (not used for a connection here), environment S3 prefix.
+		vals["STORAGE_PROVIDER"] = "s3"
+		vals["S3_PREFIX"] = env + "/recordings"
 		vals["DATABASE_URL"] = strings.Replace(vals["DATABASE_URL"], "sslmode=disable", "sslmode=require", 1)
+		vals["DATABASE_EXPECTED_NAME"] = config.DatabaseName(vals["DATABASE_URL"])
 		if vals["REDIS_PASSWORD"] == "" {
 			vals["REDIS_PASSWORD"] = "unused-in-this-test"
+		}
+		if env == "prod" {
+			vals["LOG_FORMAT"] = "json"
 		}
 	}
 	for k, v := range extra {
@@ -52,7 +62,7 @@ func startApp(t *testing.T, env string, extra map[string]string) (*app.App, erro
 	t.Cleanup(func() { _ = rdb.Close() })
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return app.New(cfg, testDB, rdb, log, app.Overrides{Mailer: &mailer.Capture{}, Argon2Params: &fastArgon,
-		LiveKit: newFakeLiveKit(), DisableGuard: true})
+		LiveKit: newFakeLiveKit(), DisableGuard: true, DisableRecorder: true})
 }
 
 // awsEnv supplies credentials the way deployments do: through the AWS SDK
@@ -67,14 +77,14 @@ func awsEnv(t *testing.T) {
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 }
 
-func TestStorageEnv_DevelopmentUsesLocalFolders(t *testing.T) {
+func TestStorageEnv_DevUsesLocalFolders(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "MeetingApplication", "Recordings")
-	if _, err := startApp(t, "development", map[string]string{"STORAGE_LOCAL_ROOT": root}); err != nil {
+	if _, err := startApp(t, "dev", map[string]string{"LOCAL_RECORDING_PATH": root}); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range storage.Folders() {
 		if st, err := os.Stat(filepath.Join(root, f)); err != nil || !st.IsDir() {
-			t.Fatalf("development startup must create %s/: %v", f, err)
+			t.Fatalf("dev startup must create %s/: %v", f, err)
 		}
 	}
 }
@@ -83,21 +93,17 @@ func TestStorageEnv_UATUsesS3AndNeverFallsBack(t *testing.T) {
 	awsEnv(t)
 	srv := s3test.New("vm-uat-recordings")
 	defer srv.Close()
-	root := filepath.Join(t.TempDir(), "must-not-be-created")
-	s3 := map[string]string{"STORAGE_S3_BUCKET": srv.Bucket, "STORAGE_S3_REGION": s3test.Region,
-		"STORAGE_S3_ENDPOINT": srv.URL, "STORAGE_S3_FORCE_PATH_STYLE": "true", "STORAGE_LOCAL_ROOT": root}
+	s3 := map[string]string{"S3_BUCKET": srv.Bucket, "AWS_REGION": s3test.Region,
+		"S3_ENDPOINT": srv.URL, "S3_FORCE_PATH_STYLE": "true"}
 	if _, err := startApp(t, "uat", s3); err != nil {
 		t.Fatalf("uat with a reachable bucket: %v", err)
-	}
-	if _, err := os.Stat(root); !os.IsNotExist(err) {
-		t.Fatal("uat must not create local recording storage")
 	}
 	// Unreachable bucket → startup fails (no fallback to local storage).
 	bad := map[string]string{}
 	for k, v := range s3 {
 		bad[k] = v
 	}
-	bad["STORAGE_S3_BUCKET"] = "does-not-exist"
+	bad["S3_BUCKET"] = "does-not-exist"
 	if _, err := startApp(t, "uat", bad); err == nil || !strings.Contains(err.Error(), "recording storage") {
 		t.Fatalf("uat with an unreachable bucket must fail startup, got %v", err)
 	}
@@ -107,29 +113,48 @@ func TestStorageEnv_UATUsesS3AndNeverFallsBack(t *testing.T) {
 		t.Fatal("uat with invalid credentials must fail startup")
 	}
 	// Local storage is refused outright.
-	local := map[string]string{"STORAGE_DRIVER": "local", "STORAGE_S3_BUCKET": "b", "STORAGE_S3_REGION": "r"}
-	if _, err := startApp(t, "uat", local); err == nil || !strings.Contains(err.Error(), "requires S3") {
+	local := map[string]string{"STORAGE_PROVIDER": "local", "LOCAL_RECORDING_PATH": filepath.Join(t.TempDir(), "rec")}
+	if _, err := startApp(t, "uat", local); err == nil || !strings.Contains(err.Error(), "requires STORAGE_PROVIDER=s3") {
 		t.Fatalf("uat with local storage must fail: %v", err)
 	}
 }
 
-func TestStorageEnv_ProductionUsesS3OverTLS(t *testing.T) {
+func TestStorageEnv_ProdUsesS3OverTLS(t *testing.T) {
 	awsEnv(t)
 	srv := s3test.NewTLS("vm-prod-recordings")
 	defer srv.Close()
 	bundle := filepath.Join(t.TempDir(), "ca.pem")
 	requireNoErr(t, os.WriteFile(bundle, srv.CertPEM(), 0o600))
 	t.Setenv("AWS_CA_BUNDLE", bundle)
-	s3 := map[string]string{"STORAGE_S3_BUCKET": srv.Bucket, "AWS_REGION": s3test.Region,
-		"STORAGE_S3_ENDPOINT": srv.URL, "STORAGE_S3_FORCE_PATH_STYLE": "true"}
-	if _, err := startApp(t, "production", s3); err != nil {
-		t.Fatalf("production with a reachable bucket: %v", err)
+	s3 := map[string]string{"S3_BUCKET": srv.Bucket, "AWS_REGION": s3test.Region,
+		"S3_ENDPOINT": srv.URL, "S3_FORCE_PATH_STYLE": "true"}
+	if _, err := startApp(t, "prod", s3); err != nil {
+		t.Fatalf("prod with a reachable bucket: %v", err)
 	}
-	if _, err := startApp(t, "production", map[string]string{"STORAGE_S3_BUCKET": srv.Bucket}); err == nil {
-		t.Fatal("production without a region must fail")
+	if _, err := startApp(t, "prod", map[string]string{"S3_BUCKET": srv.Bucket}); err == nil {
+		t.Fatal("prod without a region must fail")
 	}
-	plain := map[string]string{"STORAGE_S3_BUCKET": "b", "AWS_REGION": "r", "STORAGE_S3_ENDPOINT": "http://s3.internal"}
-	if _, err := startApp(t, "production", plain); err == nil || !strings.Contains(err.Error(), "https") {
-		t.Fatalf("production with an http endpoint must fail: %v", err)
+	plain := map[string]string{"S3_BUCKET": "b", "AWS_REGION": "r", "S3_ENDPOINT": "http://s3.internal"}
+	if _, err := startApp(t, "prod", plain); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("prod with an http endpoint must fail: %v", err)
+	}
+}
+
+// Environment isolation: the API refuses to run against a database other than
+// DATABASE_EXPECTED_NAME (required in uat and prod).
+func TestDatabase_RefusesUnexpectedDatabase(t *testing.T) {
+	url := os.Getenv("DATABASE_URL")
+	name := config.DatabaseName(url)
+	pool, err := database.Connect(t.Context(), config.DatabaseConfig{URL: url, MaxConns: 2, ExpectedName: name})
+	if err != nil {
+		t.Fatalf("expected database must connect: %v", err)
+	}
+	pool.Close()
+	_, err = database.Connect(t.Context(), config.DatabaseConfig{URL: url, MaxConns: 2, ExpectedName: name + "_other_env"})
+	if err == nil || !strings.Contains(err.Error(), "refusing to start") {
+		t.Fatalf("a different database must be refused, got %v", err)
+	}
+	if strings.Contains(err.Error(), "@") || strings.Contains(err.Error(), "password") {
+		t.Fatalf("error leaks connection details: %v", err)
 	}
 }

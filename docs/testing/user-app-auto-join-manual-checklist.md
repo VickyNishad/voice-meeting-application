@@ -54,11 +54,11 @@ docker compose --profile recording up -d egress
   `127.0.0.1` only, so it is reachable from the PC, from the emulator (`10.0.2.2` or `adb reverse`)
   and from a USB phone via `adb reverse`, but **not** from a phone over Wi-Fi at the PC's LAN IP.
 - **Admin Dashboard:** `http://localhost:58100`:
-  `cd admin-dashboard && flutter run -d chrome --web-port 58100 --dart-define=API_BASE_URL=http://localhost:58080 --dart-define=APP_ENV=local`.
+  `cd admin-dashboard && flutter run -d chrome --web-port 58100 --dart-define-from-file=config/dev.json`.
   **The Admin starts and ends meetings from the dashboard.** Its participant list is the
   evidence for the "no duplicate participant" rows.
 - **User App on web (web rows only):** `http://localhost:58200`:
-  `cd user-app && flutter run -d chrome --web-port 58200 --dart-define=API_BASE_URL=http://localhost:58080 --dart-define=APP_ENV=local`.
+  `cd user-app && flutter run -d chrome --web-port 58200 --dart-define-from-file=config/dev.json`.
 - **LiveKit logs:** `docker compose logs -f livekit` (evidence for the participant and publish rows).
 - **Backend logs:** `docker compose logs -f backend`.
 - **Redis CLI:** `docker compose exec redis redis-cli`.
@@ -78,7 +78,7 @@ docker compose --profile recording up -d egress
   adb reverse tcp:58080 tcp:58080
   adb reverse tcp:57880 tcp:57880
   cd user-app
-  flutter build apk --debug --dart-define=API_BASE_URL=http://localhost:58080 --dart-define=APP_ENV=local
+  flutter build apk --debug --dart-define-from-file=config/dev.json
   adb install -r build/app/outputs/flutter-apk/app-debug.apk
   ```
   **Do not use Setup U for rows 5, 6a, 6b, 11 or any "unplugged" step:** the USB tunnel keeps the
@@ -87,7 +87,7 @@ docker compose --profile recording up -d egress
 - **Setup L (real phone over Wi-Fi):** rebuild with the PC's LAN IP:
   ```bash
   cd user-app
-  flutter build apk --debug --dart-define=API_BASE_URL=http://<PC-LAN-IP>:58080 --dart-define=APP_ENV=local
+  flutter build apk --debug --dart-define-from-file=config/dev-device.local.json   (API_BASE_URL http://<PC-LAN-IP>:58080; see user-app/config/README.md)
   adb install -r build/app/outputs/flutter-apk/app-debug.apk
   ```
   This also needs (a) the backend reachable on the LAN IP (the Docker backend binds 127.0.0.1, so

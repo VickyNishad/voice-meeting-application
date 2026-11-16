@@ -163,7 +163,7 @@ func (s *MeetingService) Start(ctx context.Context, p auth.Principal) (*reposito
 
 // roomCapacity is the LiveKit room limit: Users plus the Host and the hidden
 // guard/recorder participants.
-func roomCapacity(maxUsers int) int { return maxUsers + 2 }
+func roomCapacity(maxUsers int) int { return maxUsers + 3 } // + Host, guard, recorder
 
 func audioUnavailable(err error) error {
 	return apperror.Wrap(err, apperror.CodeUnavailable, "The audio service is unavailable. Please try again.")

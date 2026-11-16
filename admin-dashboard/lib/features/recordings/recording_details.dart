@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../shared/widgets.dart';
 import '../meetings/live/meeting_theme.dart';
 import 'recording_list.dart';
 import 'recording_models.dart';
@@ -86,21 +85,8 @@ class RecordingDetailsPanel extends ConsumerWidget {
   final RecordingItem item;
 
   Future<void> _delete(BuildContext context, RecordingDelete onDelete) async {
-    final ok = await confirm(
-      context,
-      title: 'Delete this recording?',
-      message: 'The recording is removed from the server for everyone who can access it. This cannot be undone.',
-      confirmLabel: 'Delete',
-      destructive: true,
-    );
-    if (!ok || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await onDelete(item);
-      if (context.mounted) Navigator.of(context).pop();
-      messenger.showSnackBar(const SnackBar(content: Text('Recording deleted.')));
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(errorMessage(e))));
+    if (await deleteRecordingWithConfirmation(context, onDelete, item) && context.mounted) {
+      Navigator.of(context).pop();
     }
   }
 
@@ -117,9 +103,12 @@ class RecordingDetailsPanel extends ConsumerWidget {
 
     final ptt = it.kind == RecordingKind.ptt;
     final rows = <(String, String?, bool)>[
-      if (ptt) ('PTT segment ID', it.pttSegmentId, true),
+      // Readable identifiers first: they also appear in the file name.
+      ('Recording code', it.code, true),
       if (ptt) ('User', it.userDisplayName, false),
       if (ptt) ('User ID', it.publicUserId, true),
+      ('Meeting code', it.meetingCode, true),
+      if (ptt) ('PTT segment ID', it.pttSegmentId, true),
       ('Meeting ID', it.meetingId, true),
       ('Recording ID', it.id, true),
       (ptt ? 'Started' : 'Meeting started', it.startedAt == null ? null : dt(it.startedAt), false),
@@ -195,10 +184,12 @@ class RecordingDetailsPanel extends ConsumerWidget {
                             'backend recording pipeline, not by this screen.',
                       ),
                     if (it.status == RecordingStatus.failed)
-                      const _Note(
+                      _Note(
                         icon: Icons.error_outline,
                         color: MeetingColors.live,
-                        text: 'Recording failed. It cannot be played or downloaded.',
+                        text: it.failureReason == null
+                            ? 'Recording failed. It cannot be played or downloaded.'
+                            : 'Recording failed: ${it.failureReason} It cannot be played or downloaded.',
                       ),
                     if (it.status == RecordingStatus.processing || it.status == RecordingStatus.pending)
                       const _Note(

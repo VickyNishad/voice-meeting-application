@@ -1,0 +1,63 @@
+# VoiceMeetingPlatform — UAT deployment (UNVERIFIED: no UAT host exists yet).
+#
+# Deploy with scripts/uat/deploy.sh on the UAT host, or:
+#   docker compose -f deploy/uat/docker-compose.yml --env-file .env.uat up -d --build
+#
+# - PostgreSQL: the managed UAT cloud database (DATABASE_URL, DATABASE_EXPECTED_NAME).
+# - Recordings: AWS S3 only (S3_BUCKET, S3_PREFIX=uat/...). No local recording mount.
+# - LiveKit: the UAT LiveKit server (LIVEKIT_URL / LIVEKIT_API_URL); not run here.
+# - Redis: private to this stack (no published port, password required).
+# - TLS: terminate HTTPS in a reverse proxy in front of 127.0.0.1:${API_HOST_PORT}.
+# Migrations never run automatically: scripts/uat/deploy.sh --migrate (explicit confirmation).
+
+name: voicemeeting-uat
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env.uat}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - ../../infra/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    image: voicemeeting-backend:uat
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file: ../../.env.uat
+    environment:
+      APP_ENV: uat
+      API_HTTP_ADDR: ":8080"
+      REDIS_ADDR: redis:6379
+      STORAGE_PROVIDER: s3
+    # No volumes: recordings are stored in S3.
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-8080}:8080"
+
+  migrate:
+    profiles: ["migrate"]
+    image: voicemeeting-backend:uat
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    env_file: ../../.env.uat
+    environment:
+      APP_ENV: uat
+    entrypoint: ["/app/migrate", "--env", "uat"]
+    command: ["version"]
+
+volumes:
+  redis-data:

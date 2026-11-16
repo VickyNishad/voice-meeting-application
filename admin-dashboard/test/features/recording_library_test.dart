@@ -335,6 +335,63 @@ void main() {
     expect(find.text('Meeting M-c2'), findsOneWidget);
   });
 
+  testWidgets('rows show readable recording and meeting codes', (tester) async {
+    RecordingItem withCodes(RecordingItem r, String code, String meeting) => RecordingItem(
+      id: r.id,
+      kind: r.kind,
+      meetingId: r.meetingId,
+      status: r.status,
+      createdAt: r.createdAt,
+      startedAt: r.startedAt,
+      durationMs: r.durationMs,
+      sizeBytes: r.sizeBytes,
+      userId: r.userId,
+      userDisplayName: r.userDisplayName,
+      publicUserId: r.publicUserId,
+      pttSegmentId: r.pttSegmentId,
+      code: code,
+      meetingCode: meeting,
+    );
+    final h = _Harness(
+      complete: [withCodes(_rec('c1', RecordingKind.complete), 'MTG-ADM100001-20261116-1430', 'MTG-ADM100001-20261116-1430')],
+      ptt: [
+        withCodes(
+          _rec('p1', RecordingKind.ptt, user: 'Rahul Bose'),
+          'PTT-USR100001-20261116-143205',
+          'MTG-ADM100001-20261116-1430',
+        ),
+      ],
+    );
+    await h.pump(tester);
+    expect(find.text('MTG-ADM100001-20261116-1430'), findsOneWidget, reason: 'complete rows name the meeting');
+    await tester.tap(find.byKey(const Key('tab-PTT')));
+    await tester.pumpAndSettle();
+    expect(find.text('Rahul Bose'), findsOneWidget);
+    expect(find.text('PTT-USR100001-20261116-143205'), findsOneWidget, reason: 'PTT rows show the recording code');
+    expect(find.text('MTG-ADM100001-20261116-1430'), findsOneWidget, reason: 'PTT rows show the meeting code');
+  });
+
+  testWidgets('each row has a delete button with confirmation (Admin side)', (tester) async {
+    final h = _Harness();
+    await h.pump(tester);
+    expect(find.byKey(const Key('delete-c1')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('delete-c1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete this recording?'), findsOneWidget);
+    expect(find.textContaining('permanently deletes'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(h.deleted, isEmpty, reason: 'cancel deletes nothing');
+
+    await tester.tap(find.byKey(const Key('delete-c1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(h.deleted, ['c1']);
+    expect(find.text('Recording deleted.'), findsOneWidget);
+    expect(find.text('Meeting M-c1'), findsNothing);
+  });
+
   test('preview sample data is clearly marked and filtered/paged like a server', () async {
     for (final k in RecordingKind.values) {
       final all = sampleRecordings(k);

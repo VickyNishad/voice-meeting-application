@@ -32,6 +32,9 @@ void main() {
               'createdAt': '2026-11-09T10:00:00Z',
               'expiresAt': '2026-12-09T10:00:00Z',
               'participantCount': null,
+              'code': 'PTT-USR100001-20261109-153000',
+              'meetingCode': 'MTG-ADM100001-20261109-1525',
+              'failureReason': null,
             },
           ]),
           'total': 41,
@@ -68,6 +71,7 @@ void main() {
     ));
     expect(r.duration, const Duration(seconds: 12));
     expect(r.participantCount, isNull);
+    expect((r.code, r.meetingCode, r.failureReason), ('PTT-USR100001-20261109-153000', 'MTG-ADM100001-20261109-1525', null));
   });
 
   test('signed URLs are resolved against the API origin; download asks for an attachment', () async {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../di/providers.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
 
@@ -22,6 +23,18 @@ class App extends ConsumerWidget {
       theme: _light,
       darkTheme: _dark,
       routerConfig: ref.watch(routerProvider),
+      // Environment identification: a small DEV/UAT corner badge (none in prod).
+      builder: (context, child) {
+        final badge = ref.watch(appConfigProvider).badge;
+        final content = child ?? const SizedBox.shrink();
+        if (badge == null) return content;
+        return Banner(
+          message: badge,
+          location: BannerLocation.topEnd,
+          color: badge == 'UAT' ? const Color(0xCCB45309) : const Color(0xCC0E7490),
+          child: content,
+        );
+      },
     );
   }
 }

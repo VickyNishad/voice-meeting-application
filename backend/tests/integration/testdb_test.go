@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 }
 
 func runWithTestDB(m *testing.M) (int, error) {
-	if err := config.LoadDotEnv("../../../.env"); err != nil {
+	if err := config.LoadDotEnv("../../../.env.dev"); err != nil {
 		return 0, err
 	}
 	// Tests create and drop databases, so they never use the application's

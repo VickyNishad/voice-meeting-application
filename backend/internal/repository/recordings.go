@@ -33,6 +33,12 @@ type Recording struct {
 	ExpiresAt       time.Time
 	// COMPLETE only: distinct Users who joined the meeting.
 	ParticipantCount *int
+	// FAILED only: why the recording could not be produced (user-facing text).
+	FailureReason *string
+	// For readable identifiers: when the meeting started and the owning Admin's
+	// sign-in User ID (ADM…).
+	MeetingStartedAt *time.Time
+	PublicAdminID    *string
 }
 
 // RecordingFilter narrows List. Tenant/User restrictions are set by the
@@ -66,7 +72,9 @@ const recordingCols = `r.id, r.admin_id, r.meeting_id, r.type, r.status, r.user_
 	r.started_at, r.ended_at, r.created_at, r.expires_at,
 	CASE WHEN r.type = 'COMPLETE' THEN
 		(SELECT count(DISTINCT mp.user_id)::int FROM meeting_participants mp WHERE mp.meeting_id = r.meeting_id)
-	END`
+	END, r.failure_reason,
+	(SELECT m.started_at FROM meetings m WHERE m.id = r.meeting_id),
+	(SELECT a.public_admin_id FROM admins a WHERE a.id = r.admin_id)`
 
 const recordingFrom = ` FROM recordings r LEFT JOIN users u ON u.id = r.user_id AND u.admin_id = r.admin_id`
 
@@ -74,7 +82,8 @@ func scanRecording(row pgx.Row) (*Recording, error) {
 	var x Recording
 	err := row.Scan(&x.ID, &x.AdminID, &x.MeetingID, &x.Type, &x.Status, &x.UserID, &x.PTTEventID,
 		&x.UserDisplayName, &x.PublicUserID, &x.StorageKey, &x.ContentType, &x.DurationMs, &x.SizeBytes,
-		&x.StartedAt, &x.EndedAt, &x.CreatedAt, &x.ExpiresAt, &x.ParticipantCount)
+		&x.StartedAt, &x.EndedAt, &x.CreatedAt, &x.ExpiresAt, &x.ParticipantCount, &x.FailureReason,
+		&x.MeetingStartedAt, &x.PublicAdminID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
