@@ -8,6 +8,12 @@ export 'tokens.dart';
 /// the same indigo/cyan identity as the live meeting screen and the User App,
 /// on calm slate neutrals. All pairs used for text meet WCAG AA contrast.
 abstract final class Brand {
+  /// The one background colour of the whole app (2026-11-19): sidebar, page
+  /// header, page canvas, sign-in screen, Recording Library and live meeting
+  /// all sit on this same solid dark colour. Regions are separated by
+  /// [navyBorder] lines, not by different shades or gradients.
+  static const background = Color(0xFF07090E);
+
   // Chrome (sidebar).
   static const navy = Color(0xFF0B1220);
   static const navyRaised = Color(0xFF131C2E);
@@ -15,8 +21,6 @@ abstract final class Brand {
   static const navyText = Color(0xFF94A3B8);
   static const navyTextStrong = Color(0xFFF1F5F9);
 
-  /// Shared gradient of the sidebar (vertical) and page header band (horizontal).
-  static const chrome = [Color(0xFF111A35), Color(0xFF1E1B4B), Color(0xFF312E81)];
   static const chromeText = Color(0xFFB4BCDF);
   static const chromeTextDim = Color(0xFF8B93C9);
 
@@ -63,7 +67,9 @@ abstract final class AppTheme {
   static const font = 'Poppins';
 
   static ThemeData light() => _build(_lightScheme, canvas: Brand.canvas);
-  static ThemeData dark() => _build(_darkScheme, canvas: const Color(0xFF070B14));
+
+  /// The theme the app uses (always dark, on [Brand.background]).
+  static ThemeData dark() => _build(_darkScheme, canvas: Brand.background);
 
   static const _lightScheme = ColorScheme(
     brightness: Brightness.light,
@@ -194,7 +200,7 @@ abstract final class AppTheme {
       extensions: [if (light) StatusColors.light else StatusColors.dark],
       dividerTheme: DividerThemeData(color: scheme.outlineVariant, thickness: 1, space: 1),
       appBarTheme: AppBarTheme(
-        backgroundColor: scheme.surface,
+        backgroundColor: canvas,
         foregroundColor: scheme.onSurface,
         elevation: 0,
         scrolledUnderElevation: 0,
@@ -343,7 +349,7 @@ abstract final class AppTheme {
       ),
       switchTheme: SwitchThemeData(trackOutlineColor: WidgetStatePropertyAll(scheme.outline.withValues(alpha: 0))),
       progressIndicatorTheme: ProgressIndicatorThemeData(color: scheme.primary),
-      drawerTheme: const DrawerThemeData(backgroundColor: Color(0xFF1E1B4B), surfaceTintColor: Colors.transparent),
+      drawerTheme: const DrawerThemeData(backgroundColor: Brand.background, surfaceTintColor: Colors.transparent),
     );
   }
 }

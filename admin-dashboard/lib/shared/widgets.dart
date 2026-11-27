@@ -326,8 +326,8 @@ class PageFrame extends StatelessWidget {
   }
 }
 
-/// Indigo gradient band at the top of each page, continuing the navy sidebar
-/// with a soft cyan glow on the right.
+/// Title bar at the top of each page: the same solid background as the rest
+/// of the app, separated from the content by a hairline.
 class _HeaderBand extends StatelessWidget {
   const _HeaderBand({required this.padding, required this.child});
 
@@ -336,34 +336,13 @@ class _HeaderBand extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRect(
-      child: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: Brand.chrome,
-            stops: [0, 0.55, 1],
-          ),
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: -60,
-              top: -80,
-              child: Container(
-                width: 260,
-                height: 260,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(colors: [Color(0x3306B6D4), Color(0x0006B6D4)]),
-                ),
-              ),
-            ),
-            Padding(padding: padding, child: child),
-          ],
-        ),
+    return Container(
+      decoration: const BoxDecoration(
+        color: Brand.background,
+        border: Border(bottom: BorderSide(color: Brand.navyBorder)),
       ),
+      padding: padding,
+      child: child,
     );
   }
 }

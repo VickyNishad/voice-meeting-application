@@ -794,7 +794,8 @@ Future<bool> deleteRecordingWithConfirmation(BuildContext context, RecordingDele
   final ok = await confirm(
     context,
     title: 'Delete this recording?',
-    message: 'This permanently deletes $who from the server for everyone who can access it, '
+    message:
+        'This permanently deletes $who from the server for everyone who can access it, '
         'including the audio file. This cannot be undone.',
     confirmLabel: 'Delete',
     destructive: true,

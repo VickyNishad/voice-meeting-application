@@ -21,11 +21,7 @@ const naturalVoiceCapture = AudioCaptureOptions(
 ///  * DTX OFF: discontinuous transmission stops sending during quiet moments,
 ///    which clips soft syllables, breaths and quiet voices (sounds choppy).
 ///  * RED ON: redundant audio hides packet loss on mobile networks.
-const naturalVoicePublish = AudioPublishOptions(
-  encoding: AudioEncoding(maxBitrate: 64000),
-  dtx: false,
-  red: true,
-);
+const naturalVoicePublish = AudioPublishOptions(encoding: AudioEncoding(maxBitrate: 64000), dtx: false, red: true);
 
 /// Room options for rooms this app publishes audio to.
 const voiceRoomOptions = RoomOptions(

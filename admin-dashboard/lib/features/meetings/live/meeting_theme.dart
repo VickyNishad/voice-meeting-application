@@ -4,7 +4,7 @@ import '../../../app/theme/app_theme.dart';
 /// Dark "obsidian" palette of the live meeting screen (same visual identity as
 /// the User App login screen).
 abstract final class MeetingColors {
-  static const bg = Color(0xFF07090E);
+  static const bg = Brand.background;
   static const bgElevated = Color(0xFF0B0D12);
   static const surface = Color(0xFF10141D);
   static const surfaceHigh = Color(0xFF151A25);

@@ -30,8 +30,8 @@ List<NavItem> navFor(AdminAccount admin) => [
   const NavItem('/profile', 'My profile', Icons.person_outline, selectedIcon: Icons.person),
 ];
 
-/// Signed-in layout: navy sidebar (full on desktop, compact on tablet, drawer
-/// on mobile) and the page on a light canvas.
+/// Signed-in layout: sidebar (full on desktop, compact on tablet, drawer on
+/// mobile) and the page, both on the single [Brand.background] colour.
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.location, required this.child});
 
@@ -121,13 +121,10 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: compact ? 92 : 256,
+      // Same solid colour as the page; a hairline separates the two.
       decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: Brand.chrome,
-          stops: [0, 0.55, 1],
-        ),
+        color: Brand.background,
+        border: Border(right: BorderSide(color: Brand.navyBorder)),
       ),
       child: SafeArea(
         right: false,

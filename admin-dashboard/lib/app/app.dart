@@ -12,7 +12,8 @@ class App extends ConsumerWidget {
 
   // Built once: ThemeData is large, and a new instance on every rebuild makes
   // the whole app re-theme (and animate) for nothing.
-  static final _light = AppTheme.light();
+  // One solid dark background for Admin and Super Admin alike, whatever the
+  // operating system's light/dark setting.
   static final _dark = AppTheme.dark();
 
   @override
@@ -20,8 +21,9 @@ class App extends ConsumerWidget {
     return MaterialApp.router(
       title: title,
       debugShowCheckedModeBanner: false,
-      theme: _light,
+      theme: _dark,
       darkTheme: _dark,
+      themeMode: ThemeMode.dark,
       routerConfig: ref.watch(routerProvider),
       // Environment identification: a small DEV/UAT corner badge (none in prod).
       builder: (context, child) {

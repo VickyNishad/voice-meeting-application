@@ -71,11 +71,8 @@ class _AuthBrandPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Brand.navy, Color(0xFF141B3A), Color(0xFF1E1B4B)],
-        ),
+        color: Brand.background,
+        border: Border(right: BorderSide(color: Brand.navyBorder)),
       ),
       padding: const EdgeInsets.all(48),
       child: const Column(
