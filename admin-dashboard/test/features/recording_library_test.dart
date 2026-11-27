@@ -353,7 +353,9 @@ void main() {
       meetingCode: meeting,
     );
     final h = _Harness(
-      complete: [withCodes(_rec('c1', RecordingKind.complete), 'MTG-ADM100001-20261116-1430', 'MTG-ADM100001-20261116-1430')],
+      complete: [
+        withCodes(_rec('c1', RecordingKind.complete), 'MTG-ADM100001-20261116-1430', 'MTG-ADM100001-20261116-1430'),
+      ],
       ptt: [
         withCodes(
           _rec('p1', RecordingKind.ptt, user: 'Rahul Bose'),

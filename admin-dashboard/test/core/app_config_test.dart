@@ -21,10 +21,18 @@ void main() {
     });
     test('only dev, uat and prod are valid environments', () {
       for (final e in ['', 'local', 'development', 'production', 'staging']) {
-        expect(AppConfig(apiBaseUrl: 'https://api.test', environment: e).validate(), isNotEmpty, reason: e);
+        expect(
+          AppConfig(apiBaseUrl: 'https://api.test', environment: e).validate(),
+          isNotEmpty,
+          reason: e,
+        );
       }
       for (final e in ['dev', 'uat', 'prod']) {
-        expect(AppConfig(apiBaseUrl: 'https://api.test', environment: e).validate(), isEmpty, reason: e);
+        expect(
+          AppConfig(apiBaseUrl: 'https://api.test', environment: e).validate(),
+          isEmpty,
+          reason: e,
+        );
       }
     });
     test('placeholder URLs are rejected', () {

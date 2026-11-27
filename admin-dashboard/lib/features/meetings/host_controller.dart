@@ -116,11 +116,18 @@ class HostController extends Notifier<HostState> {
     }
   }
 
-  Future<void> start() => _run(() async {
-    final m = await _repo.start();
-    state = state.copyWith(meeting: m, participants: const [], globalMute: m.globalMute, capacityMax: m.capacityMax);
-    _poll ??= Timer.periodic(pollInterval, (_) => refresh());
-  });
+  /// Starts the meeting and joins the Host's audio straight away. The
+  /// "Start meeting" click is the user gesture browsers require for audio, so
+  /// no separate "Join audio" click is needed. If audio still fails, the
+  /// "Join audio" button remains as a fallback.
+  Future<void> start() async {
+    await _run(() async {
+      final m = await _repo.start();
+      state = state.copyWith(meeting: m, participants: const [], globalMute: m.globalMute, capacityMax: m.capacityMax);
+      _poll ??= Timer.periodic(pollInterval, (_) => refresh());
+    });
+    if (ref.mounted && state.meeting != null && state.error == null) await connectAudio();
+  }
 
   Future<void> end() => _run(() async {
     final m = state.meeting;

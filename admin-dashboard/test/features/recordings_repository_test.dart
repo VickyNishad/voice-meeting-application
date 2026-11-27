@@ -62,16 +62,16 @@ void main() {
 
     final r = p.items.single;
     expect(p.total, 41);
-    expect((r.kind, r.status, r.userDisplayName, r.publicUserId, r.pttSegmentId), (
-      RecordingKind.ptt,
-      RecordingStatus.ready,
-      'Rahul Bose',
-      'USR-100001',
-      's1',
-    ));
+    expect(
+      (r.kind, r.status, r.userDisplayName, r.publicUserId, r.pttSegmentId),
+      (RecordingKind.ptt, RecordingStatus.ready, 'Rahul Bose', 'USR-100001', 's1'),
+    );
     expect(r.duration, const Duration(seconds: 12));
     expect(r.participantCount, isNull);
-    expect((r.code, r.meetingCode, r.failureReason), ('PTT-USR100001-20261109-153000', 'MTG-ADM100001-20261109-1525', null));
+    expect(
+      (r.code, r.meetingCode, r.failureReason),
+      ('PTT-USR100001-20261109-153000', 'MTG-ADM100001-20261109-1525', null),
+    );
   });
 
   test('signed URLs are resolved against the API origin; download asks for an attachment', () async {

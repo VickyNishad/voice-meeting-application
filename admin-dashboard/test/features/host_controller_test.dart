@@ -145,12 +145,22 @@ void main() {
     expect(st(s.c).participants.single.displayName, 'Ana');
   });
 
+  test('start joins the Host audio automatically, microphone off', () async {
+    final s = setup();
+    await ctl(s.c).refresh();
+    await ctl(s.c).start();
+    expect(st(s.c).audio, AudioPhase.on);
+    expect(st(s.c).micOn, isFalse);
+    expect(s.audio.calls, ['connect']);
+  });
+
   test('start without a retention policy surfaces the server error', () async {
     final s = setup();
     s.repo.startError = const ApiException(code: 'RETENTION_POLICY_REQUIRED', message: 'Configure a retention policy');
     await ctl(s.c).start();
     expect((st(s.c).error! as ApiException).code, 'RETENTION_POLICY_REQUIRED');
     expect(st(s.c).meeting, isNull);
+    expect(s.audio.calls, isEmpty, reason: 'no audio when the meeting did not start');
   });
 
   test('connecting audio leaves the Host microphone off until switched on', () async {

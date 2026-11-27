@@ -128,7 +128,9 @@ class _PttScreenState extends ConsumerState<PttScreen> with WidgetsBindingObserv
     final user = ref.watch(sessionProvider.select((s) => s.user));
     final phase = pttScreenPhase(presence, st);
     final hostSpeaking = showHostSpeaking(st);
-    final notice = presence is PresenceLive ? presence.recordingNotice.trim() : '';
+    var notice = presence is PresenceLive ? presence.recordingNotice.trim() : '';
+    // Never show an unfilled configuration placeholder to Users.
+    if (notice.contains('CHANGE_ME')) notice = '';
     final blocked = st.globalMute || st.mutedByHost || !st.micAvailable;
     _enabled = phase == PttScreenPhase.connected && !blocked;
 
