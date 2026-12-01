@@ -76,7 +76,12 @@ func runWithTestDB(m *testing.M) (int, error) {
 	}
 	_ = mg.Close()
 
-	testDB, err = pgxpool.New(ctx, dbURL)
+	pc, err := pgxpool.ParseConfig(dbURL)
+	if err != nil {
+		return 0, err
+	}
+	pc.ConnConfig.Tracer = database.QueryTracer() // per-request statement counts, as in production
+	testDB, err = pgxpool.NewWithConfig(ctx, pc)
 	if err != nil {
 		return 0, err
 	}

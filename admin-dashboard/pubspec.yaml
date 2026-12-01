@@ -70,8 +70,8 @@ flutter:
   fonts:
     - family: Poppins
       fonts:
-        - asset: assets/fonts/poppins/Poppins-Light.ttf
-          weight: 300
+        # Light (300) is not declared: no screen uses it, and Flutter web
+        # downloads every declared font at startup (~158 KB saved).
         - asset: assets/fonts/poppins/Poppins-Regular.ttf
         - asset: assets/fonts/poppins/Poppins-Medium.ttf
           weight: 500

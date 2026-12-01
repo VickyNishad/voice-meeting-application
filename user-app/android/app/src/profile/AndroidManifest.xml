@@ -4,4 +4,9 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Profile builds are DEV-only (scripts/dev/build-user-app.ps1): compiled
+         ahead of time like release, so they run at release speed, but they must
+         reach the local backend over plain HTTP. Release builds keep the
+         default (HTTPS only). -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

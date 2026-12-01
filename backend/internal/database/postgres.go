@@ -27,6 +27,7 @@ func Connect(ctx context.Context, cfg config.DatabaseConfig) (*pgxpool.Pool, err
 	pc.MaxConnIdleTime = 15 * time.Minute
 	pc.HealthCheckPeriod = 30 * time.Second
 	pc.ConnConfig.RuntimeParams["application_name"] = "voicemeeting-api"
+	pc.ConnConfig.Tracer = queryTracer{} // per-request statement counts in the access log
 	// Guard against runaway queries holding connections indefinitely.
 	pc.ConnConfig.RuntimeParams["statement_timeout"] = "30000"
 

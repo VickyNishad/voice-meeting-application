@@ -60,6 +60,16 @@ func TestRecoverer_ReturnsEnvelope(t *testing.T) {
 	}
 }
 
+func TestAccessLog_ReportsDatabaseQueries(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	h := AccessLog(log)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
+	if !strings.Contains(logs.String(), "db_queries=0") || !strings.Contains(logs.String(), "db_time=") {
+		t.Fatalf("access log lacks database stats: %s", logs.String())
+	}
+}
+
 func TestSecurityHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
 	SecurityHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).

@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"voicemeetingplatform/backend/internal/database"
 	"voicemeetingplatform/backend/internal/httpx"
 )
 
@@ -71,7 +72,8 @@ func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
-			next.ServeHTTP(sw, r)
+			ctx, qs := database.WithQueryStats(r.Context())
+			next.ServeHTTP(sw, r.WithContext(ctx))
 			level := slog.LevelInfo
 			if sw.status >= 500 {
 				level = slog.LevelError
@@ -83,6 +85,8 @@ func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 				slog.Int("status", sw.status),
 				slog.Int64("bytes", sw.bytes),
 				slog.Duration("duration", time.Since(start)),
+				slog.Int64("db_queries", qs.Count()),
+				slog.Duration("db_time", qs.Duration()),
 				slog.String("remote", r.RemoteAddr),
 			)
 		})
